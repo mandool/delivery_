@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { STORES, CUSTOMERS, UPGRADES, WORLD } from '../config/worldData.js';
+import { STORES, CUSTOMERS, TAXI_STANDS, UPGRADES, WORLD } from '../config/worldData.js';
+
+export const MAX_CARGO = 3;
 
 export class DeliveryManager {
   constructor(scene, world, bot, traffic, sound, callbacks = {}) {
@@ -12,8 +14,9 @@ export class DeliveryManager {
 
     this.points = 0;
     this.completedCount = 0;
+    this.passengersDelivered = 0;
     this.safeStreak = 0;
-    this.orderIndex = 0;
+    this.nextOrderId = 1;
 
     this.upgradeLevels = {
       wheels: 0,
@@ -21,11 +24,21 @@ export class DeliveryManager {
       smileLed: 0,
     };
 
-    // Order state machine: 'TO_PICKUP' | 'LOADING' | 'TO_CUSTOMER' | 'UNLOADING'
-    this.state = 'TO_PICKUP';
-    this.currentOrder = null;
-    this.hadBumpThisOrder = false;
-    this.crossedGreenThisOrder = false;
+    // Order flow:
+    // 1. Incoming offer arrives (pendingOffer) -> player clicks 수락 (Accept) or 거절 (Decline)
+    // 2. Accepted order sits in activeOrders with status: 'TO_PICKUP'
+    // 3. Player drives to store -> lid slides open -> cargo loads -> status: 'TO_CUSTOMER' (timer starts!)
+    // 4. Player drives to customer (or RIGHT INSIDE indoor building lobby!) -> lid slides open -> reward!
+    this.activeOrders = [];
+    this.pendingOffer = null;
+    this.offerTimer = 2.0; // First incoming order arrives shortly after start!
+
+    // Active taxi passenger riding ON TOP of the robot lid
+    this.activePassenger = null;
+    this.pickupCooldowns = new Map();
+    this.busySequence = false;
+
+    this.crossedGreenRecently = false;
     this.wasOnRoad = false;
     this.enteredOnGreen = false;
 
@@ -34,20 +47,34 @@ export class DeliveryManager {
     this._buildDirectionArrow();
     this.scene.add(this.guideGroup);
 
-    // 3D floating celebratory burst particles
-    this.burstParticles = [];
+    // 3D yellow taxi destination ring
+    this.taxiDestGroup = new THREE.Group();
+    const tRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.7, 2.2, 32),
+      new THREE.MeshBasicMaterial({ color: '#ffd43b', transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    );
+    tRing.rotation.x = -Math.PI / 2;
+    this.taxiDestGroup.add(tRing);
+    this.taxiDestBeacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.48, 0),
+      new THREE.MeshStandardMaterial({ color: '#ffd43b', emissive: '#ffaa00', emissiveIntensity: 1.0 })
+    );
+    this.taxiDestBeacon.position.y = 2.6;
+    this.taxiDestGroup.add(this.taxiDestBeacon);
+    this.taxiDestGroup.visible = false;
+    this.scene.add(this.taxiDestGroup);
 
-    this._assignNextOrder(true);
+    this.burstParticles = [];
+    this._syncWorldBeacons();
   }
 
   _buildDirectionArrow() {
-    const arrowMat = new THREE.MeshStandardMaterial({
+    this.arrowMat = new THREE.MeshStandardMaterial({
       color: '#34f5a7',
       emissive: '#22d98e',
       emissiveIntensity: 0.85,
       roughness: 0.25,
     });
-    this.arrowMat = arrowMat;
 
     const shape = new THREE.Shape();
     shape.moveTo(0, 0.55);
@@ -59,81 +86,221 @@ export class DeliveryManager {
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03 });
     geo.rotateX(Math.PI / 2);
 
-    this.arrowMesh = new THREE.Mesh(geo, arrowMat);
+    this.arrowMesh = new THREE.Mesh(geo, this.arrowMat);
     this.guideGroup.add(this.arrowMesh);
   }
 
-  _assignNextOrder(isFirst = false) {
-    let store;
-    let customer;
+  reset() {
+    this.points = 0;
+    this.completedCount = 0;
+    this.passengersDelivered = 0;
+    this.safeStreak = 0;
+    this.activeOrders = [];
+    this.pendingOffer = null;
+    this.offerTimer = 1.5;
+    this.activePassenger = null;
+    this.pickupCooldowns.clear();
+    this.busySequence = false;
+    this.taxiDestGroup.visible = false;
 
-    if (isFirst) {
-      // First order: right nearby at 강남 브루 카페 (NW) -> across Gangnam-daero to 민수 at 11번 출구 광장 (NE)!
-      // Immediately showcases sliding lid pickup + Gangnam 6-lane crosswalk + traffic lights!
-      store = STORES.find((s) => s.id === 'cafe');
-      customer = CUSTOMERS.find((c) => c.id === 'cust_ne_1');
-    } else {
-      const prevStoreId = this.currentOrder?.store.id;
-      const storePool = STORES.filter((s) => s.id !== prevStoreId);
-      store = storePool[Math.floor(Math.random() * storePool.length)];
+    for (const stand of TAXI_STANDS) {
+      this.world.setTaxiStandAvailable(stand.id, true);
+    }
+    this._syncWorldBeacons();
+    this.callbacks.onOfferChange?.(null);
+    this.callbacks.onPointsChange?.(this.points, this.completedCount, this.safeStreak);
+    this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
+  }
 
-      // Prefer a customer in a DIFFERENT quadrant so you enjoy crossing Gangnam-daero / Teheran-ro!
-      const crossQuadrantCustomers = CUSTOMERS.filter((c) => c.quadrant !== store.quadrant);
-      const pool = crossQuadrantCustomers.length > 0 ? crossQuadrantCustomers : CUSTOMERS;
-      customer = pool[Math.floor(Math.random() * pool.length)];
+  _createIncomingOffer() {
+    const bp = this.bot.getPosition();
+    const busyStoreIds = new Set(this.activeOrders.map((o) => o.store.id));
+    const busyCustIds = new Set(this.activeOrders.map((o) => o.customer.id));
+
+    // Prefer nearby-ish stores for the very first order so player experiences pickup & lobby delivery fast!
+    let storePool = STORES.filter((s) => !busyStoreIds.has(s.id));
+    if (this.completedCount === 0 && this.activeOrders.length === 0) {
+      const firstStore = STORES.find((s) => s.id === 'cafe');
+      const firstCust = CUSTOMERS.find((c) => c.id === 'c_lobby_gn'); // First order goes RIGHT INSIDE 강남 스마트타워 로비!
+      if (firstStore && firstCust) {
+        const item = firstStore.items[0];
+        this.pendingOffer = {
+          id: this.nextOrderId++,
+          store: firstStore,
+          customer: firstCust,
+          item,
+          timeLimit: 110,
+          ttl: 18.0,
+        };
+        this.sound.playPickup();
+        this.callbacks.onOfferChange?.(this.pendingOffer);
+        return;
+      }
     }
 
-    const item = store.items[Math.floor(Math.random() * store.items.length)];
-    this.orderIndex++;
+    if (storePool.length === 0) storePool = STORES;
+    // Slight preference for stores within 120m of robot
+    const nearStores = storePool.filter(
+      (s) => Math.hypot(s.pickupPos.x - bp.x, s.pickupPos.z - bp.z) < 120
+    );
+    const chosenStorePool = nearStores.length > 0 && Math.random() < 0.7 ? nearStores : storePool;
+    const store = chosenStorePool[Math.floor(Math.random() * chosenStorePool.length)];
 
-    this.currentOrder = {
-      id: this.orderIndex,
+    let custPool = CUSTOMERS.filter((c) => !busyCustIds.has(c.id) && c.id !== store.id);
+    // Boost chance of indoor building lobby orders so players enjoy driving inside lobbies!
+    if (Math.random() < 0.45) {
+      const indoorPool = custPool.filter((c) => c.indoor);
+      if (indoorPool.length > 0) custPool = indoorPool;
+    }
+    if (custPool.length === 0) custPool = CUSTOMERS;
+    const customer = custPool[Math.floor(Math.random() * custPool.length)];
+
+    const item = store.items[Math.floor(Math.random() * store.items.length)];
+    const dist = Math.hypot(customer.pos.x - store.pickupPos.x, customer.pos.z - store.pickupPos.z);
+    const timeLimit = Math.round(Math.max(75, Math.min(155, 45 + dist * 0.5)));
+
+    this.pendingOffer = {
+      id: this.nextOrderId++,
       store,
       customer,
       item,
+      timeLimit,
+      ttl: 16.0,
     };
-
-    this.state = 'TO_PICKUP';
-    this.hadBumpThisOrder = false;
-    this.crossedGreenThisOrder = false;
-
-    this.world.setActiveStore(store.id);
-    this.world.setActiveCustomer(null);
-    this.arrowMat.color.set('#34f5a7');
-    this.arrowMat.emissive.set('#22d98e');
-
-    this.callbacks.onOrderChange?.(this.getOrderSnapshot());
+    this.sound.playPickup();
+    this.callbacks.onOfferChange?.(this.pendingOffer);
   }
 
-  getOrderSnapshot() {
-    if (!this.currentOrder) return null;
-    const target =
-      this.state === 'TO_PICKUP' || this.state === 'LOADING'
-        ? this.currentOrder.store.pickupPos
-        : this.currentOrder.customer.pos;
+  acceptOffer() {
+    if (!this.pendingOffer) return false;
+    if (this.activeOrders.length >= MAX_CARGO) {
+      this.callbacks.onStatusToast?.('적재함이 가득 찼어요! 먼저 배달을 완료해주세요.', 'warn');
+      return false;
+    }
+    const offer = this.pendingOffer;
+    this.pendingOffer = null;
+    this.offerTimer = 6.5;
 
+    this.activeOrders.push({
+      id: offer.id,
+      status: 'TO_PICKUP',
+      store: offer.store,
+      customer: offer.customer,
+      item: offer.item,
+      timeLeft: offer.timeLimit,
+      maxTime: offer.timeLimit,
+    });
+
+    this.sound.playRobotBeep();
+    this._syncWorldBeacons();
+    this.callbacks.onOfferChange?.(null);
+    this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
+    this.callbacks.onStatusToast?.(
+      `주문 수락! ${offer.store.name}에서 픽업해주세요.`,
+      'mint'
+    );
+    return true;
+  }
+
+  declineOffer() {
+    if (!this.pendingOffer) return;
+    this.pendingOffer = null;
+    this.offerTimer = 4.5;
+    this.callbacks.onOfferChange?.(null);
+  }
+
+  _syncWorldBeacons() {
+    const storeSet = new Set(
+      this.activeOrders.filter((o) => o.status === 'TO_PICKUP').map((o) => o.store.id)
+    );
+    this.world.setActiveStores(storeSet);
+
+    const custSet = new Set(
+      this.activeOrders.filter((o) => o.status === 'TO_CUSTOMER').map((o) => o.customer.id)
+    );
+    this.world.setActiveCustomers(custSet);
+
+    if (this.activePassenger) {
+      this.taxiDestGroup.position.set(
+        this.activePassenger.stand.destPos.x,
+        WORLD.SIDEWALK_Y + 0.03,
+        this.activePassenger.stand.destPos.z
+      );
+      this.taxiDestGroup.visible = true;
+    } else {
+      this.taxiDestGroup.visible = false;
+    }
+  }
+
+  getHudSnapshot() {
     const bp = this.bot.getPosition();
-    const dist = Math.hypot(target.x - bp.x, target.z - bp.z);
-
     return {
-      state: this.state,
-      store: this.currentOrder.store,
-      customer: this.currentOrder.customer,
-      item: this.currentOrder.item,
-      targetPos: target,
-      distance: dist,
+      maxCargo: MAX_CARGO,
+      orders: this.activeOrders.map((o) => {
+        const target = o.status === 'TO_PICKUP' ? o.store.pickupPos : o.customer.pos;
+        return {
+          id: o.id,
+          status: o.status,
+          item: o.item,
+          storeName: o.store.name,
+          customerName: o.customer.name,
+          indoor: Boolean(o.customer.indoor),
+          station: o.status === 'TO_PICKUP' ? o.store.station : o.customer.station,
+          timeLeft: o.timeLeft,
+          maxTime: o.maxTime,
+          dist: Math.round(Math.hypot(target.x - bp.x, target.z - bp.z)),
+        };
+      }),
+      passenger: this.activePassenger
+        ? {
+            name: this.activePassenger.stand.name,
+            destStation: this.activePassenger.stand.destStation,
+            timeLeft: this.activePassenger.timeLeft,
+            maxTime: this.activePassenger.maxTime,
+            dist: Math.round(
+              Math.hypot(
+                this.activePassenger.stand.destPos.x - bp.x,
+                this.activePassenger.stand.destPos.z - bp.z
+              )
+            ),
+          }
+        : null,
       points: this.points,
       completedCount: this.completedCount,
+      passengersDelivered: this.passengersDelivered,
       safeStreak: this.safeStreak,
     };
   }
 
+  getNearestTarget() {
+    const bp = this.bot.getPosition();
+    const candidates = [];
+
+    for (const o of this.activeOrders) {
+      if (o.status === 'TO_CUSTOMER') {
+        candidates.push({ type: 'customer', pos: o.customer.pos, urgency: o.timeLeft });
+      } else {
+        candidates.push({ type: 'pickup', pos: o.store.pickupPos, urgency: 200 });
+      }
+    }
+    if (this.activePassenger) {
+      candidates.push({
+        type: 'taxi',
+        pos: this.activePassenger.stand.destPos,
+        urgency: this.activePassenger.timeLeft,
+      });
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.urgency - b.urgency);
+    return candidates[0];
+  }
+
   isCloseUpSequenceActive() {
-    return this.state === 'LOADING' || this.state === 'UNLOADING';
+    return this.busySequence;
   }
 
   notifyCarBump() {
-    this.hadBumpThisOrder = true;
     this.safeStreak = 0;
   }
 
@@ -146,8 +313,6 @@ export class DeliveryManager {
 
     this.points -= cost;
     this.upgradeLevels[upgradeId] = lvl + 1;
-
-    // Apply buffs to DeliveryBot immediately
     this.bot.speedUpgradeBonus = this.upgradeLevels.wheels * 0.18;
     this.bot.lidSpeedBonus = this.upgradeLevels.lidMotor * 0.28;
 
@@ -166,7 +331,6 @@ export class DeliveryManager {
   _spawnCelebrationBurst(worldPos, colorHex = '#ff85a2') {
     const geo = new THREE.OctahedronGeometry(0.16, 0);
     const palette = [colorHex, '#ffd166', '#4ce8a5', '#ffffff'];
-
     for (let i = 0; i < 16; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: palette[i % palette.length],
@@ -177,7 +341,6 @@ export class DeliveryManager {
       m.position.copy(worldPos);
       m.position.y += 0.9;
       this.scene.add(m);
-
       const angle = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
       const spd = 2.0 + Math.random() * 2.6;
       this.burstParticles.push({
@@ -190,83 +353,74 @@ export class DeliveryManager {
     }
   }
 
-  _startPickupSequence() {
-    this.state = 'LOADING';
+  _startPickupForOrder(order) {
+    this.busySequence = true;
     this.bot.isLocked = true;
     this.bot.manualLidToggle = false;
-    this.bot.setLidOpen(true); // Slides top lid smoothly backward like Image 2!
+    this.bot.setLidOpen(true);
     this.sound.playLidSlide(true);
 
-    const store = this.currentOrder.store;
-    this.callbacks.onStatusToast?.(`뚜껑을 열고 ${this.currentOrder.item.name}을(를) 싣는 중...`, 'mint');
-    this.callbacks.onOrderChange?.(this.getOrderSnapshot());
+    const store = order.store;
+    this.callbacks.onStatusToast?.(`뚜껑을 열고 ${order.item.name} 적재 중...`, 'mint');
 
     const speedFactor = 1 / (1 + this.bot.lidSpeedBonus);
-    const openDelayMs = Math.round(480 * speedFactor);
-    const dropDur = 0.78 * speedFactor;
-
-    // Wait briefly so the player clearly sees the lid slide open before the 3D item arcs in!
     window.setTimeout(() => {
       const fromPos = new THREE.Vector3(
         store.buildingPos.x * 0.4 + store.pickupPos.x * 0.6,
         WORLD.SIDEWALK_Y + 1.5,
         store.buildingPos.z * 0.4 + store.pickupPos.z * 0.6
       );
-      this.bot.startLoadCargo(store.cargoType, fromPos, dropDur, () => {
+      this.bot.startLoadCargo(order.id, store.cargoType, fromPos, 0.7 * speedFactor, () => {
+        order.status = 'TO_CUSTOMER';
         this.sound.playPickup();
         this.bot.triggerHappy();
         this._spawnCelebrationBurst(this.bot.getPosition(), '#34f5a7');
+        this._syncWorldBeacons();
+        this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
 
-        // Hold briefly with item nestled visibly inside open bay, then slide lid shut!
+        const placeLabel = order.customer.indoor ? '건물 로비 안으로 들어가' : '';
         window.setTimeout(() => {
           this.bot.setLidOpen(false);
           this.sound.playLidSlide(false);
-
           window.setTimeout(() => {
             this.bot.isLocked = false;
-            this.state = 'TO_CUSTOMER';
-            this.world.setActiveStore(null);
-            this.world.setActiveCustomer(this.currentOrder.customer.id);
-            this.arrowMat.color.set('#ff9b54');
-            this.arrowMat.emissive.set('#ff7b29');
-
+            this.busySequence = false;
             this.callbacks.onStatusToast?.(
-              `적재 완료! ${this.currentOrder.customer.name}님께 출발해요 🚦`,
+              `적재 완료! ${placeLabel} ${order.customer.name}님께 출발해요 (${order.maxTime}초)`,
               'amber'
             );
-            this.callbacks.onOrderChange?.(this.getOrderSnapshot());
-          }, Math.round(420 * speedFactor));
-        }, Math.round(320 * speedFactor));
+          }, Math.round(350 * speedFactor));
+        }, Math.round(240 * speedFactor));
       });
-    }, openDelayMs);
+    }, Math.round(380 * speedFactor));
   }
 
-  _startDropoffSequence() {
-    this.state = 'UNLOADING';
+  _startDropoffOrder(order) {
+    this.busySequence = true;
     this.bot.isLocked = true;
     this.bot.manualLidToggle = false;
-    this.bot.setLidOpen(true); // Slides top lid smoothly backward again so customer takes item!
+    this.bot.setLidOpen(true);
     this.sound.playLidSlide(true);
 
-    const cust = this.currentOrder.customer;
-    this.callbacks.onStatusToast?.(`뚜껑을 열어 손님께 전달하는 중... ✨`, 'amber');
-    this.callbacks.onOrderChange?.(this.getOrderSnapshot());
+    const cust = order.customer;
+    this.callbacks.onStatusToast?.(
+      cust.indoor ? `🏢 로비 안 도착! 뚜껑을 열어 전달 중...` : `뚜껑을 열어 ${cust.name}님께 전달 중... ✨`,
+      'amber'
+    );
 
     const speedFactor = 1 / (1 + this.bot.lidSpeedBonus);
-    const openDelayMs = Math.round(480 * speedFactor);
-    const liftDur = 0.78 * speedFactor;
-
     window.setTimeout(() => {
       const toPos = new THREE.Vector3(cust.pos.x, WORLD.SIDEWALK_Y + 1.4, cust.pos.z);
-      this.bot.startUnloadCargo(toPos, liftDur, () => {
-        // Compute cozy reward + safe-crossing bonus + LED upgrade bonus
+      this.bot.startUnloadCargo(order.id, toPos, 0.7 * speedFactor, () => {
         const ledBonus = this.upgradeLevels.smileLed * 30;
-        const safeBonus = !this.hadBumpThisOrder ? (this.crossedGreenThisOrder ? 50 : 25) : 0;
-        const earned = this.currentOrder.item.reward + safeBonus + ledBonus;
+        const timeBonus = Math.round(Math.max(0, order.timeLeft) * 0.6);
+        const indoorBonus = cust.indoor ? 45 : 0;
+        const earned = order.item.reward + timeBonus + indoorBonus + ledBonus;
 
         this.points += earned;
         this.completedCount++;
-        if (!this.hadBumpThisOrder) this.safeStreak++;
+        this.safeStreak++;
+        this.activeOrders = this.activeOrders.filter((o) => o.id !== order.id);
 
         this.sound.playDeliverComplete();
         this.bot.triggerHappy();
@@ -278,68 +432,192 @@ export class DeliveryManager {
           customerName: cust.name,
           quote,
           earned,
-          safeBonus,
-          item: this.currentOrder.item,
+          safeBonus: cust.indoor ? indoorBonus : timeBonus,
+          bonusLabel: cust.indoor ? '로비 배달 보너스' : '시간 보너스',
         });
         this.callbacks.onPointsChange?.(this.points, this.completedCount, this.safeStreak);
+        this._syncWorldBeacons();
+        this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
 
-        // Close lid gracefully, then receive next cozy order
         window.setTimeout(() => {
           this.bot.setLidOpen(false);
           this.sound.playLidSlide(false);
-
           window.setTimeout(() => {
             this.bot.isLocked = false;
-            this._assignNextOrder(false);
-          }, Math.round(520 * speedFactor));
-        }, Math.round(350 * speedFactor));
+            this.busySequence = false;
+          }, Math.round(350 * speedFactor));
+        }, Math.round(240 * speedFactor));
       });
-    }, openDelayMs);
+    }, Math.round(380 * speedFactor));
+  }
+
+  _pickupTaxiPassenger(stand) {
+    const dist = Math.hypot(stand.destPos.x - stand.pos.x, stand.destPos.z - stand.pos.z);
+    const maxTime = Math.round(Math.max(75, Math.min(160, 48 + dist * 0.48)));
+
+    const riderMesh = this.world.createPassengerMesh(stand.shirtColor, stand.hairColor);
+    this.bot.mountPassenger(riderMesh);
+    this.world.setTaxiStandAvailable(stand.id, false);
+    this.pickupCooldowns.set(stand.id, 18.0);
+
+    this.activePassenger = { stand, timeLeft: maxTime, maxTime };
+    this.sound.playPickup();
+    this.bot.triggerHappy();
+    this._spawnCelebrationBurst(this.bot.getPosition(), '#ffd43b');
+    this._syncWorldBeacons();
+    this.callbacks.onStatusToast?.(
+      `🚕 승객 탑승! ${stand.destStation}까지 모셔다 드려요 (${maxTime}초)`,
+      'amber'
+    );
+    this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
+  }
+
+  _dropoffTaxiPassenger() {
+    const p = this.activePassenger;
+    if (!p) return;
+
+    const timeBonus = Math.round(Math.max(0, p.timeLeft) * 0.7);
+    const earned = p.stand.fare + timeBonus;
+    this.points += earned;
+    this.passengersDelivered++;
+    this.safeStreak++;
+
+    this.bot.dismountPassenger();
+    this._spawnCelebrationBurst(this.bot.getPosition(), '#ffd43b');
+    this.sound.playDeliverComplete();
+    this.bot.triggerHappy();
+
+    this.callbacks.onDeliveryComplete?.({
+      customerName: `🚕 ${p.stand.destStation} 택시 승객`,
+      quote: `${p.stand.destStation}까지 로봇 택시 정말 편하고 귀여웠어요! 또 탈게요 💛`,
+      earned,
+      safeBonus: timeBonus,
+      bonusLabel: '빠른 도착',
+    });
+    this.callbacks.onPointsChange?.(this.points, this.completedCount, this.safeStreak);
+
+    this.activePassenger = null;
+    this._syncWorldBeacons();
+    this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
   }
 
   update(dt, elapsed) {
     const bp = this.bot.getPosition();
 
-    // Track safe green-light crosswalk completions
-    const cwStatus = this.traffic.getRobotCrosswalkStatus(bp.x, bp.z);
-    const onRoadNow = Math.abs(bp.x) < WORLD.NS_HALF_W || Math.abs(bp.z) < WORLD.EW_HALF_W;
-
-    if (onRoadNow && !this.wasOnRoad) {
-      this.enteredOnGreen = Boolean(cwStatus && cwStatus.walkState === 'green');
-    } else if (!onRoadNow && this.wasOnRoad && this.enteredOnGreen && !this.hadBumpThisOrder) {
-      this.crossedGreenThisOrder = true;
+    // 1. Incoming Order Offer Spawner
+    if (this.pendingOffer) {
+      this.pendingOffer.ttl -= dt;
+      if (this.pendingOffer.ttl <= 0) {
+        this.pendingOffer = null;
+        this.offerTimer = 4.0;
+        this.callbacks.onOfferChange?.(null);
+      }
+    } else if (this.activeOrders.length < MAX_CARGO) {
+      this.offerTimer -= dt;
+      if (this.offerTimer <= 0) {
+        this._createIncomingOffer();
+      }
     }
-    this.wasOnRoad = onRoadNow;
 
-    // Check pickup / dropoff trigger zones
-    if (this.currentOrder) {
-      if (this.state === 'TO_PICKUP') {
-        const p = this.currentOrder.store.pickupPos;
-        const dist = Math.hypot(p.x - bp.x, p.z - bp.z);
-        if (dist < 1.95 && !this.bot.isLocked) {
-          this._startPickupSequence();
-        }
-      } else if (this.state === 'TO_CUSTOMER') {
-        const c = this.currentOrder.customer.pos;
-        const dist = Math.hypot(c.x - bp.x, c.z - bp.z);
-        if (dist < 2.25 && !this.bot.isLocked) {
-          this._startDropoffSequence();
+    // 2. Update pickup cooldowns
+    let beaconDirty = false;
+    for (const [key, val] of this.pickupCooldowns.entries()) {
+      const next = val - dt;
+      if (next <= 0) {
+        this.pickupCooldowns.delete(key);
+        const stand = TAXI_STANDS.find((s) => s.id === key);
+        if (stand) this.world.setTaxiStandAvailable(stand.id, true);
+        beaconDirty = true;
+      } else {
+        this.pickupCooldowns.set(key, next);
+      }
+    }
+    if (beaconDirty) this._syncWorldBeacons();
+
+    // 3. Count down active delivery timers (only once loaded in robot bay!)
+    for (let i = this.activeOrders.length - 1; i >= 0; i--) {
+      const o = this.activeOrders[i];
+      if (o.status === 'TO_CUSTOMER') {
+        o.timeLeft -= dt;
+        if (o.timeLeft <= 0) {
+          this.bot.removeCargo(o.id);
+          this.activeOrders.splice(i, 1);
+          this.callbacks.onStatusToast?.(`앗! ${o.item.name} 배달 시간이 지났어요 😢`, 'warn');
+          this._syncWorldBeacons();
         }
       }
     }
 
-    // Update 3D floating direction arrow around robot pointing to active destination
-    if (this.currentOrder && (this.state === 'TO_PICKUP' || this.state === 'TO_CUSTOMER')) {
-      const target =
-        this.state === 'TO_PICKUP'
-          ? this.currentOrder.store.pickupPos
-          : this.currentOrder.customer.pos;
+    // 4. Count down taxi passenger timer
+    if (this.activePassenger) {
+      this.activePassenger.timeLeft -= dt;
+      if (this.activePassenger.timeLeft <= 0) {
+        this.bot.dismountPassenger();
+        this.callbacks.onStatusToast?.(
+          `승객이 ${this.activePassenger.stand.destStation} 앞에서 먼저 내렸어요!`,
+          'warn'
+        );
+        this.activePassenger = null;
+        this._syncWorldBeacons();
+      }
+    }
 
-      const dx = target.x - bp.x;
-      const dz = target.z - bp.z;
+    // 5. Trigger pickups & dropoffs if not mid-lid animation
+    if (!this.busySequence && !this.bot.isLocked) {
+      // Customer drop-offs (including INDOOR lobby drop-offs!)
+      for (const o of this.activeOrders) {
+        if (o.status !== 'TO_CUSTOMER') continue;
+        const d = Math.hypot(o.customer.pos.x - bp.x, o.customer.pos.z - bp.z);
+        if (d < 2.45) {
+          this._startDropoffOrder(o);
+          break;
+        }
+      }
+
+      // Taxi passenger drop-off
+      if (!this.busySequence && this.activePassenger) {
+        const dest = this.activePassenger.stand.destPos;
+        if (Math.hypot(dest.x - bp.x, dest.z - bp.z) < 2.6) {
+          this._dropoffTaxiPassenger();
+        }
+      }
+
+      // Accepted store pickups
+      if (!this.busySequence) {
+        for (const o of this.activeOrders) {
+          if (o.status !== 'TO_PICKUP') continue;
+          if (Math.hypot(o.store.pickupPos.x - bp.x, o.store.pickupPos.z - bp.z) < 2.2) {
+            this._startPickupForOrder(o);
+            break;
+          }
+        }
+      }
+
+      // Taxi passenger pickup
+      if (!this.busySequence && !this.activePassenger) {
+        for (const stand of TAXI_STANDS) {
+          if ((this.pickupCooldowns.get(stand.id) || 0) > 0) continue;
+          if (Math.hypot(stand.pos.x - bp.x, stand.pos.z - bp.z) < 2.1) {
+            this._pickupTaxiPassenger(stand);
+            break;
+          }
+        }
+      }
+    }
+
+    // 6. Pulse taxi destination beacon
+    if (this.taxiDestGroup.visible) {
+      this.taxiDestBeacon.position.y = 2.6 + Math.sin(elapsed * 4.0) * 0.25;
+      this.taxiDestBeacon.rotation.y = elapsed * 2.2;
+    }
+
+    // 7. Update 3D direction arrow around robot
+    const nearest = this.getNearestTarget();
+    if (nearest) {
+      const dx = nearest.pos.x - bp.x;
+      const dz = nearest.pos.z - bp.z;
       const dist = Math.hypot(dx, dz);
-
-      if (dist > 2.4) {
+      if (dist > 2.6) {
         this.guideGroup.visible = true;
         const angle = Math.atan2(dx, dz);
         const orbitR = 1.65;
@@ -349,6 +627,16 @@ export class DeliveryManager {
           bp.z + Math.cos(angle) * orbitR
         );
         this.guideGroup.rotation.y = angle;
+        if (nearest.type === 'taxi') {
+          this.arrowMat.color.set('#ffd43b');
+          this.arrowMat.emissive.set('#ffaa00');
+        } else if (nearest.type === 'customer') {
+          this.arrowMat.color.set('#ff9b54');
+          this.arrowMat.emissive.set('#ff7b29');
+        } else {
+          this.arrowMat.color.set('#34f5a7');
+          this.arrowMat.emissive.set('#22d98e');
+        }
       } else {
         this.guideGroup.visible = false;
       }
@@ -356,7 +644,7 @@ export class DeliveryManager {
       this.guideGroup.visible = false;
     }
 
-    // Animate burst celebration particles
+    // 8. Animate burst particles
     for (let i = this.burstParticles.length - 1; i >= 0; i--) {
       const p = this.burstParticles[i];
       p.life += dt;

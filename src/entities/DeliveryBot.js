@@ -156,10 +156,14 @@ export class DeliveryBot {
     this.velocity = new THREE.Vector3();
     this.speed = 0;
     this.heading = this.root.rotation.y;
-    this.baseMaxSpeed = 8.4;
-    this.boostMultiplier = 1.48;
+    this.baseMaxSpeed = 11.2;
+    this.boostMultiplier = 1.55;
     this.speedUpgradeBonus = 0;
     this.lidSpeedBonus = 0;
+
+    // Energy (10 segments -> -1 per car hit -> 0 triggers GAME OVER)
+    this.maxEnergy = 10;
+    this.energy = 10;
 
     // Lid sliding state (0 = closed, 1 = slid fully backward like Image 2!)
     this.lidNode = null;
@@ -176,11 +180,13 @@ export class DeliveryBot {
     this.eyeBaseScale = new THREE.Vector3(1, 1, 1);
     this.brightMaterial = null;
 
-    // Cargo bay interior & animated cargo
+    // Cargo bay interior (up to 3 simultaneous items!) & Taxi passenger seat on top of lid
     this.cargoBayAnchor = new THREE.Group();
     this.bayLight = null;
-    this.carriedCargo = null;
+    this.cargoMap = new Map(); // orderId -> { mesh, slotIndex }
     this.cargoAnim = null;
+    this.passengerAnchor = new THREE.Group();
+    this.passengerMesh = null;
 
     // Expressive feedback states
     this.blinkTimer = 2.8;
@@ -292,6 +298,10 @@ export class DeliveryBot {
     this.bayLight = new THREE.PointLight('#9affd4', 0, 4.5, 1.8);
     this.bayLight.position.set(0, 0.55, -0.48);
     this.modelScene.add(this.bayLight);
+
+    // 5. Cute Taxi Passenger Mount right on TOP of deliverybot2's lid!
+    this.passengerAnchor.position.set(0, 1.02, -0.68);
+    this.modelScene.add(this.passengerAnchor);
   }
 
   /**
@@ -309,20 +319,37 @@ export class DeliveryBot {
   }
 
   /**
-   * Animates a 3D food/parcel item arcing smoothly from a storefront into the open top bay!
+   * Slot offsets inside the hollow cargo bay for up to 3 simultaneous food/parcel items!
    */
-  startLoadCargo(cargoType, fromWorldPos, duration = 0.85, onComplete = null) {
-    this.clearCargo();
+  _getCargoSlotOffset(slotIndex) {
+    const slots = [
+      new THREE.Vector3(0, 0, 0.35),     // front center
+      new THREE.Vector3(-0.34, 0, -0.48), // back left
+      new THREE.Vector3(0.34, 0, -0.48),  // back right
+    ];
+    return slots[slotIndex % slots.length];
+  }
+
+  /**
+   * Animates a 3D food/parcel item arcing smoothly into one of the 3 open bay slots!
+   */
+  startLoadCargo(orderId, cargoType, fromWorldPos, duration = 0.8, onComplete = null) {
+    const usedSlots = new Set([...this.cargoMap.values()].map((c) => c.slotIndex));
+    let slotIndex = 0;
+    while (usedSlots.has(slotIndex) && slotIndex < 3) slotIndex++;
+
     const mesh = createCargoMesh(cargoType);
-    mesh.scale.setScalar(this.modelScale * 1.08);
+    mesh.scale.setScalar(this.modelScale * 0.72);
     this.scene.add(mesh);
-    this.carriedCargo = mesh;
+    this.cargoMap.set(orderId, { mesh, slotIndex });
 
     const bayWorld = new THREE.Vector3();
     this.cargoBayAnchor.getWorldPosition(bayWorld);
 
     this.cargoAnim = {
       mode: 'loading',
+      orderId,
+      slotIndex,
       mesh,
       startPos: fromWorldPos.clone(),
       endPos: bayWorld,
@@ -333,23 +360,24 @@ export class DeliveryBot {
   }
 
   /**
-   * Animates the carried 3D item lifting gracefully out of the open top bay toward the customer!
+   * Animates a specific carried 3D item lifting gracefully out toward its customer!
    */
-  startUnloadCargo(toWorldPos, duration = 0.85, onComplete = null) {
-    if (!this.carriedCargo) {
+  startUnloadCargo(orderId, toWorldPos, duration = 0.75, onComplete = null) {
+    const entry = this.cargoMap.get(orderId);
+    if (!entry) {
       onComplete?.();
       return;
     }
 
-    // Detach cargo back into world space while preserving exact current world position
     this.root.updateMatrixWorld(true);
     const startWorld = new THREE.Vector3();
-    this.carriedCargo.getWorldPosition(startWorld);
-    this.scene.attach(this.carriedCargo);
+    entry.mesh.getWorldPosition(startWorld);
+    this.scene.attach(entry.mesh);
 
     this.cargoAnim = {
       mode: 'unloading',
-      mesh: this.carriedCargo,
+      orderId,
+      mesh: entry.mesh,
       startPos: startWorld,
       endPos: toWorldPos.clone(),
       elapsed: 0,
@@ -358,12 +386,36 @@ export class DeliveryBot {
     };
   }
 
-  clearCargo() {
-    if (this.carriedCargo) {
-      this.carriedCargo.parent?.remove(this.carriedCargo);
-      this.carriedCargo = null;
+  removeCargo(orderId) {
+    const entry = this.cargoMap.get(orderId);
+    if (entry) {
+      entry.mesh.parent?.remove(entry.mesh);
+      this.cargoMap.delete(orderId);
     }
+  }
+
+  clearCargo() {
+    for (const entry of this.cargoMap.values()) {
+      entry.mesh.parent?.remove(entry.mesh);
+    }
+    this.cargoMap.clear();
     this.cargoAnim = null;
+  }
+
+  mountPassenger(mesh) {
+    this.dismountPassenger();
+    mesh.position.set(0, 0, 0);
+    mesh.rotation.set(0, 0, 0);
+    mesh.scale.setScalar(1.18);
+    this.passengerAnchor.add(mesh);
+    this.passengerMesh = mesh;
+  }
+
+  dismountPassenger() {
+    if (this.passengerMesh) {
+      this.passengerMesh.parent?.remove(this.passengerMesh);
+      this.passengerMesh = null;
+    }
   }
 
   triggerHappy() {
@@ -372,10 +424,27 @@ export class DeliveryBot {
 
   applyCarBump(pushX, pushZ) {
     if (this.bumpInvuln > 0) return false;
-    this.bumpInvuln = 1.8;
+    this.bumpInvuln = 1.6;
     this.wobbleTimer = 0.9;
     this.bumpVelocity.set(pushX * 8.5, 0, pushZ * 8.5);
+    this.energy = Math.max(0, this.energy - 1);
     return true;
+  }
+
+  reset() {
+    this.clearCargo();
+    this.dismountPassenger();
+    this.energy = this.maxEnergy;
+    this.isLocked = false;
+    this.lidOpenAmount = 0;
+    this.lidTargetOpen = 0;
+    this.manualLidToggle = false;
+    this.bumpInvuln = 0;
+    this.bumpVelocity.set(0, 0, 0);
+    this.velocity.set(0, 0, 0);
+    this.root.position.set(-15.2, WORLD.SIDEWALK_Y, -18.5);
+    this.heading = Math.PI * 0.22;
+    this.root.rotation.y = this.heading;
   }
 
   getPosition() {
@@ -411,8 +480,8 @@ export class DeliveryBot {
     const prevX = this.root.position.x;
     const prevZ = this.root.position.z;
 
-    let nextX = THREE.MathUtils.clamp(prevX + moveX, -WORLD.BOUND, WORLD.BOUND);
-    let nextZ = THREE.MathUtils.clamp(prevZ + moveZ, -WORLD.BOUND, WORLD.BOUND);
+    let nextX = THREE.MathUtils.clamp(prevX + moveX, WORLD.MIN_X, WORLD.MAX_X);
+    let nextZ = THREE.MathUtils.clamp(prevZ + moveZ, WORLD.MIN_Z, WORLD.MAX_Z);
 
     // Resolve smooth sliding collisions against buildings, subway exits, trees, benches
     const resolved = this._resolveCollisions(nextX, nextZ);
@@ -479,10 +548,15 @@ export class DeliveryBot {
 
     if (this.lidNode) {
       const eased = easeInOutCubic(this.lidOpenAmount);
-      // Slide backward (-Z in GLB local coordinates) by 2.85 units so the front/center hollow bay opens cleanly!
+      // Slide backward (-Z in GLB local coordinates) by 2.88 units so the front/center hollow bay opens cleanly!
       this.lidNode.position.z = this.lidClosedPos.z - eased * 2.88;
       // Micro vertical rail lift so the lid glides crisply above the body rim with zero z-fighting
       this.lidNode.position.y = this.lidClosedPos.y + Math.sin(eased * Math.PI) * 0.03 + eased * 0.016;
+      // Move riding taxi passenger along with the sliding lid gently!
+      if (this.passengerMesh) {
+        this.passengerAnchor.position.z = -0.68 - eased * 2.88;
+        this.passengerAnchor.position.y = 1.02 + Math.sin(eased * Math.PI) * 0.04;
+      }
     }
 
     if (this.bayLight) {
@@ -507,21 +581,21 @@ export class DeliveryBot {
       a.mesh.rotation.y = et * Math.PI * 2;
 
       if (a.mode === 'unloading') {
-        const s = this.modelScale * 1.08 * (1 - t * 0.25);
+        const s = this.modelScale * 0.72 * (1 - t * 0.25);
         a.mesh.scale.setScalar(s);
       }
 
       if (t >= 1) {
         const cb = a.onComplete;
         if (a.mode === 'loading') {
-          // Nest cargo cleanly inside deliverybot2's hollow bay!
+          // Nest cargo cleanly into its assigned slot inside deliverybot2's hollow bay!
           this.cargoBayAnchor.add(a.mesh);
-          a.mesh.position.set(0, 0, 0);
+          a.mesh.position.copy(this._getCargoSlotOffset(a.slotIndex));
           a.mesh.rotation.set(0, 0, 0);
-          a.mesh.scale.setScalar(1.08);
+          a.mesh.scale.setScalar(0.72);
         } else {
-          // Unloading complete -> remove delivered item
-          this.clearCargo();
+          // Unloading complete -> remove this delivered item
+          this.removeCargo(a.orderId);
         }
         this.cargoAnim = null;
         cb?.();

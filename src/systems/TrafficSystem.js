@@ -92,17 +92,28 @@ export class TrafficSystem {
     const poleMat = new THREE.MeshStandardMaterial({ color: '#2b323b', metalness: 0.55, roughness: 0.4 });
     const housingMat = new THREE.MeshStandardMaterial({ color: '#1a1f26', roughness: 0.5 });
 
-    // 4 Corner Overhead Vehicle Traffic Signal Gantries
-    // Placed on the far-right corner facing each approaching stream, Korean intersection style!
+    // 16 Overhead Vehicle Traffic Signal Gantries (4 per station!)
     const gantries = [
-      // Facing Southbound cars (approaching from -Z on X<0): pole on SW corner reaching +X
+      // 강남역 (0, 0)
       { x: -12.6, z: 8.8, armDirX: 1, armDirZ: 0, faceRotY: Math.PI, group: 'NS' },
-      // Facing Northbound cars (approaching from +Z on X>0): pole on NE corner reaching -X
       { x: 12.6, z: -8.8, armDirX: -1, armDirZ: 0, faceRotY: 0, group: 'NS' },
-      // Facing Eastbound cars (approaching from -X on Z>0): pole on SE corner reaching -Z
       { x: 12.6, z: 8.8, armDirX: 0, armDirZ: -1, faceRotY: -Math.PI / 2, group: 'EW' },
-      // Facing Westbound cars (approaching from +X on Z<0): pole on NW corner reaching +Z
       { x: -12.6, z: -8.8, armDirX: 0, armDirZ: 1, faceRotY: Math.PI / 2, group: 'EW' },
+      // 역삼역 (175, 0)
+      { x: 166.2, z: 8.8, armDirX: 1, armDirZ: 0, faceRotY: Math.PI, group: 'NS' },
+      { x: 183.8, z: -8.8, armDirX: -1, armDirZ: 0, faceRotY: 0, group: 'NS' },
+      { x: 183.8, z: 8.8, armDirX: 0, armDirZ: -1, faceRotY: -Math.PI / 2, group: 'EW' },
+      { x: 166.2, z: -8.8, armDirX: 0, armDirZ: 1, faceRotY: Math.PI / 2, group: 'EW' },
+      // 신논현역 (0, -155)
+      { x: -12.6, z: -146.2, armDirX: 1, armDirZ: 0, faceRotY: Math.PI, group: 'NS' },
+      { x: 12.6, z: -163.8, armDirX: -1, armDirZ: 0, faceRotY: 0, group: 'NS' },
+      { x: 12.6, z: -146.2, armDirX: 0, armDirZ: -1, faceRotY: -Math.PI / 2, group: 'EW' },
+      { x: -12.6, z: -163.8, armDirX: 0, armDirZ: 1, faceRotY: Math.PI / 2, group: 'EW' },
+      // 언주역 (175, -155)
+      { x: 166.2, z: -146.2, armDirX: 1, armDirZ: 0, faceRotY: Math.PI, group: 'NS' },
+      { x: 183.8, z: -163.8, armDirX: -1, armDirZ: 0, faceRotY: 0, group: 'NS' },
+      { x: 183.8, z: -146.2, armDirX: 0, armDirZ: -1, faceRotY: -Math.PI / 2, group: 'EW' },
+      { x: 166.2, z: -163.8, armDirX: 0, armDirZ: 1, faceRotY: Math.PI / 2, group: 'EW' },
     ];
 
     for (const cfg of gantries) {
@@ -167,21 +178,17 @@ export class TrafficSystem {
       this.world._addCircleCollider(cfg.x, cfg.z, 0.32);
     }
 
-    // 8 Pedestrian Crosswalk Signal Poles (2 per crosswalk, one on each sidewalk corner)
-    const pedPosts = [
-      // North Crosswalk (EW_WALK): crosses Gangnam-daero at Z = -10.8
-      { x: -12.3, z: -13.6, rotY: Math.PI / 2, type: 'EW_WALK' },
-      { x: 12.3, z: -13.6, rotY: -Math.PI / 2, type: 'EW_WALK' },
-      // South Crosswalk (EW_WALK): crosses Gangnam-daero at Z = +10.8
-      { x: -12.3, z: 13.6, rotY: Math.PI / 2, type: 'EW_WALK' },
-      { x: 12.3, z: 13.6, rotY: -Math.PI / 2, type: 'EW_WALK' },
-      // West Crosswalk (NS_WALK): crosses Teheran-ro at X = -14.5
-      { x: -17.3, z: -8.6, rotY: 0, type: 'NS_WALK' },
-      { x: -17.3, z: 8.6, rotY: Math.PI, type: 'NS_WALK' },
-      // East Crosswalk (NS_WALK): crosses Teheran-ro at X = +14.5
-      { x: 17.3, z: -8.6, rotY: 0, type: 'NS_WALK' },
-      { x: 17.3, z: 8.6, rotY: Math.PI, type: 'NS_WALK' },
-    ];
+    // 32 Pedestrian Crosswalk Signal Poles (8 per station, generated cleanly from WORLD.CROSSWALKS!)
+    const pedPosts = [];
+    for (const cw of WORLD.CROSSWALKS) {
+      if (cw.axis === 'EW_WALK') {
+        pedPosts.push({ x: cw.xMin - 0.8, z: cw.centerZ + (cw.centerZ > (cw.centerZ < -78 ? -155 : 0) ? 2.8 : -2.8), rotY: Math.PI / 2, type: 'EW_WALK' });
+        pedPosts.push({ x: cw.xMax + 0.8, z: cw.centerZ + (cw.centerZ > (cw.centerZ < -78 ? -155 : 0) ? 2.8 : -2.8), rotY: -Math.PI / 2, type: 'EW_WALK' });
+      } else {
+        pedPosts.push({ x: cw.centerX + (cw.centerX > (cw.centerX > 88 ? 175 : 0) ? 2.8 : -2.8), z: cw.zMin - 0.8, rotY: 0, type: 'NS_WALK' });
+        pedPosts.push({ x: cw.centerX + (cw.centerX > (cw.centerX > 88 ? 175 : 0) ? 2.8 : -2.8), z: cw.zMax + 0.8, rotY: Math.PI, type: 'NS_WALK' });
+      }
+    }
 
     for (const p of pedPosts) {
       const g = new THREE.Group();
@@ -491,13 +498,13 @@ export class TrafficSystem {
     const kind = this._pickVehicleKind(lane);
     const meshData = this._createVehicleMesh(kind);
 
-    const spawnExtent = 78;
-    const s = initialS !== null ? initialS : -spawnExtent;
+    const spawnS = lane.minS !== undefined ? lane.minS : -78;
+    const s = initialS !== null ? initialS : spawnS;
 
     const v = {
       lane,
       kind,
-      s, // scalar progress along lane direction (-78 .. +78)
+      s, // scalar progress along lane direction
       speed: lane.speed * (0.88 + Math.random() * 0.2),
       maxSpeed: lane.speed * (0.9 + Math.random() * 0.18),
       length: meshData.length,
@@ -529,22 +536,23 @@ export class TrafficSystem {
 
   _initLanesAndVehicles() {
     for (const lane of WORLD.LANES) {
-      // Pre-populate 2 well-spaced vehicles per lane so Gangnam-daero is alive right away
-      const stopS = this._getStopLineS(lane);
-      const slots = [stopS - 11 - Math.random() * 8, stopS - 38 - Math.random() * 14];
-      for (const s of slots) {
-        this._spawnVehicleInLane(lane, s);
+      const stopList = this._getStopLinesS(lane);
+      for (const stopS of stopList) {
+        const slots = [stopS - 11 - Math.random() * 8, stopS - 36 - Math.random() * 14];
+        for (const s of slots) {
+          this._spawnVehicleInLane(lane, s);
+        }
       }
       this.spawnTimers.set(lane.id, 1.5 + Math.random() * 3.5);
     }
   }
 
-  _getStopLineS(lane) {
-    // Scalar s along travel direction where front bumper should stop
-    if (lane.dir === 'S') return WORLD.STOP_LINES.SOUTHBOUND_Z; // -14.8
-    if (lane.dir === 'N') return -WORLD.STOP_LINES.NORTHBOUND_Z; // -14.8 (because vz = -1 -> z = -s -> z = +14.8 => s = -14.8)
-    if (lane.dir === 'E') return WORLD.STOP_LINES.EASTBOUND_X; // -18.6
-    return -WORLD.STOP_LINES.WESTBOUND_X; // -18.6
+  _getStopLinesS(lane) {
+    if (lane.stopLines) return lane.stopLines;
+    if (lane.dir === 'S') return [WORLD.STOP_LINES.SOUTHBOUND_Z];
+    if (lane.dir === 'N') return [-WORLD.STOP_LINES.NORTHBOUND_Z];
+    if (lane.dir === 'E') return [WORLD.STOP_LINES.EASTBOUND_X];
+    return [-WORLD.STOP_LINES.WESTBOUND_X];
   }
 
   update(dt, elapsed, robotPos, robotRadius = 0.65) {
@@ -565,11 +573,11 @@ export class TrafficSystem {
     for (const lane of WORLD.LANES) {
       let t = this.spawnTimers.get(lane.id) - dt;
       if (t <= 0) {
-        const spawnS = -78;
+        const spawnS = lane.minS !== undefined ? lane.minS : -78;
         const blocked = this.vehicles.some(
           (v) => v.lane.id === lane.id && v.s < spawnS + 18
         );
-        if (!blocked && this.vehicles.length < 34) {
+        if (!blocked && this.vehicles.length < 68) {
           this._spawnVehicleInLane(lane, spawnS);
         }
         t = (lane.busLane ? 4.8 : 3.2) + Math.random() * 4.2;
@@ -582,22 +590,24 @@ export class TrafficSystem {
       const v = this.vehicles[i];
       const lane = v.lane;
       const light = lane.axis === 'NS' ? signal.nsVehicle : signal.ewVehicle;
-      const stopS = this._getStopLineS(lane);
+      const stopList = this._getStopLinesS(lane);
       const frontS = v.s + v.length / 2;
 
       let targetSpeed = v.maxSpeed;
       v.braking = false;
       v.honkTimer = Math.max(0, v.honkTimer - dt);
 
-      // 1. Traffic light check (stop cleanly before stop line!)
-      const distToStop = stopS - frontS;
-      if (light === 'red' || (light === 'yellow' && distToStop > 2.2)) {
-        if (distToStop >= -0.8 && distToStop < 19) {
-          const safeDist = Math.max(0, distToStop - 0.6);
-          const stopSpeed = safeDist <= 0.15 ? 0 : Math.min(v.maxSpeed, safeDist * 1.15);
-          if (stopSpeed < targetSpeed) {
-            targetSpeed = stopSpeed;
-            v.braking = true;
+      // 1. Traffic light check against ALL upcoming stop lines in this lane (Gangnam & Yeoksam!)
+      for (const stopS of stopList) {
+        const distToStop = stopS - frontS;
+        if (light === 'red' || (light === 'yellow' && distToStop > 2.2)) {
+          if (distToStop >= -0.8 && distToStop < 19) {
+            const safeDist = Math.max(0, distToStop - 0.6);
+            const stopSpeed = safeDist <= 0.15 ? 0 : Math.min(v.maxSpeed, safeDist * 1.15);
+            if (stopSpeed < targetSpeed) {
+              targetSpeed = stopSpeed;
+              v.braking = true;
+            }
           }
         }
       }
@@ -687,7 +697,8 @@ export class TrafficSystem {
       v.brakeMat.emissiveIntensity = v.braking || v.speed < 0.4 ? 2.4 : 0.25;
 
       // Despawn cleanly far beyond playable zone
-      if (v.s > 84) {
+      const maxS = lane.maxS !== undefined ? lane.maxS : 84;
+      if (v.s > maxS) {
         this.root.remove(v.group);
         this.vehicles.splice(i, 1);
       }

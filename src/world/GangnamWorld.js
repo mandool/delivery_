@@ -3,6 +3,8 @@ import {
   WORLD,
   STORES,
   CUSTOMERS,
+  LOBBY_BUILDINGS,
+  TAXI_STANDS,
   SUBWAY_EXITS,
   TIME_PRESETS,
 } from '../config/worldData.js';
@@ -13,6 +15,7 @@ import {
   createBillboardTexture,
   createSidewalkTexture,
   createAsphaltTexture,
+  createRoadDirectionSignTexture,
 } from '../utils/canvasTextures.js';
 
 export class GangnamWorld {
@@ -24,6 +27,7 @@ export class GangnamWorld {
     this.colliders = []; // { type: 'box', minX, maxX, minZ, maxZ } | { type: 'circle', x, z, r }
     this.storeZones = new Map();
     this.customerNPCs = new Map();
+    this.taxiStands = new Map();
     this.nightEmissiveMaterials = [];
     this.lampLights = [];
     this.lampBulbs = [];
@@ -36,9 +40,11 @@ export class GangnamWorld {
     this._buildRoadsAndSidewalks();
     this._buildSubwayExits();
     this._buildStores();
+    this._buildIndoorLobbies();
     this._buildSkyline();
     this._buildStreetPropsAndTrees();
     this._buildCustomers();
+    this._buildTaxiStands();
     this._buildAmbientWalkers();
     this._buildFloatingPetals();
 
@@ -146,39 +152,57 @@ export class GangnamWorld {
   }
 
   /**
-   * Smooth ground height query: road = 0, sidewalk = 0.18 with soft beveled ramp at curbs
+   * Smooth ground height query across all 4 stations & 4 major roads
    */
   getGroundY(x, z) {
-    const absX = Math.abs(x);
-    const absZ = Math.abs(z);
-    const dx = absX - WORLD.NS_HALF_W;
-    const dz = absZ - WORLD.EW_HALF_W;
+    const dzTeheran = Math.abs(z) - WORLD.EW_HALF_W;
+    const dzBongeunsa = Math.abs(z - WORLD.BONGEUNSA_Z) - WORLD.BONGEUNSA_HALF_W;
+    if (dzTeheran <= 0 || dzBongeunsa <= 0) return WORLD.ROAD_Y;
 
-    if (dx <= 0 || dz <= 0) {
-      return WORLD.ROAD_Y;
-    }
-    const edgeDist = Math.min(dx, dz);
+    const dxGangnam = Math.abs(x) - WORLD.NS_HALF_W;
+    const dxYeoksam = Math.abs(x - WORLD.YEOKSAM_X) - WORLD.NONHYEON_HALF_W;
+    if (dxGangnam <= 0 || dxYeoksam <= 0) return WORLD.ROAD_Y;
+
+    const edgeDist = Math.min(dxGangnam, dxYeoksam, dzTeheran, dzBongeunsa);
     const ramp = Math.min(Math.max(edgeDist / 0.75, 0), 1);
     return WORLD.ROAD_Y + ramp * WORLD.SIDEWALK_Y;
   }
 
+  /**
+   * Keeps the directional sun shadow frustum centered around the robot across the entire 4-station map
+   */
+  updateShadowFocus(targetX, targetZ = 0) {
+    const cx = THREE.MathUtils.clamp(targetX, -20, 195);
+    const cz = THREE.MathUtils.clamp(targetZ, -175, 25);
+    this.sunLight.target.position.set(cx, 0, cz);
+    if (!this.sunLight.target.parent) {
+      this.scene.add(this.sunLight.target);
+    }
+    const offX = this.currentPreset === 'sunset' ? -48 : this.currentPreset === 'night' ? -25 : 38;
+    const offZ = this.currentPreset === 'sunset' ? 30 : this.currentPreset === 'night' ? -28 : 26;
+    this.sunLight.position.x = cx + offX;
+    this.sunLight.position.z = cz + offZ;
+  }
+
   _buildRoadsAndSidewalks() {
     const asphaltTex = createAsphaltTexture();
+    asphaltTex.repeat.set(28, 24);
     const roadMat = new THREE.MeshStandardMaterial({
       map: asphaltTex,
       roughness: 0.88,
       metalness: 0.05,
     });
 
-    // Base road plane covering entire world
-    const roadPlane = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), roadMat);
+    // Base road plane covering all 4 stations (강남·역삼·신논현·언주)
+    const roadPlane = new THREE.Mesh(new THREE.PlaneGeometry(460, 420), roadMat);
     roadPlane.rotation.x = -Math.PI / 2;
-    roadPlane.position.y = 0;
+    roadPlane.position.set(88, 0, -78);
     roadPlane.receiveShadow = true;
     this.root.add(roadPlane);
 
-    // 4 Elevated Sidewalk Quadrants
+    // 9 Elevated Sidewalk Slabs (3x3 grid framing the 2x2 crossroads!)
     const sidewalkTex = createSidewalkTexture();
+    sidewalkTex.repeat.set(16, 16);
     const sidewalkMat = new THREE.MeshStandardMaterial({
       map: sidewalkTex,
       roughness: 0.85,
@@ -189,49 +213,65 @@ export class GangnamWorld {
       roughness: 0.78,
     });
 
-    const quadW = 92;
-    const quadD = 92;
-    const quadConfigs = [
-      { sx: -1, sz: -1 }, // NW
-      { sx: 1, sz: -1 },  // NE
-      { sx: 1, sz: 1 },   // SE
-      { sx: -1, sz: 1 },  // SW
+    const xRanges = [
+      { minX: -98, maxX: -WORLD.NS_HALF_W },
+      { minX: WORLD.NS_HALF_W, maxX: WORLD.YEOKSAM_X - WORLD.NONHYEON_HALF_W },
+      { minX: WORLD.YEOKSAM_X + WORLD.NONHYEON_HALF_W, maxX: 274 },
+    ];
+    const zRanges = [
+      { minZ: -252, maxZ: WORLD.BONGEUNSA_Z - WORLD.BONGEUNSA_HALF_W },
+      { minZ: WORLD.BONGEUNSA_Z + WORLD.BONGEUNSA_HALF_W, maxZ: -WORLD.EW_HALF_W },
+      { minZ: WORLD.EW_HALF_W, maxZ: 96 },
     ];
 
-    for (const q of quadConfigs) {
-      const cx = q.sx * (WORLD.NS_HALF_W + quadW / 2);
-      const cz = q.sz * (WORLD.EW_HALF_W + quadD / 2);
-      const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(quadW, WORLD.SIDEWALK_Y, quadD),
-        sidewalkMat
-      );
-      slab.position.set(cx, WORLD.SIDEWALK_Y / 2, cz);
-      slab.receiveShadow = true;
-      this.root.add(slab);
+    for (const xr of xRanges) {
+      const w = xr.maxX - xr.minX;
+      const cx = (xr.minX + xr.maxX) / 2;
+      for (const zr of zRanges) {
+        const d = zr.maxZ - zr.minZ;
+        const cz = (zr.minZ + zr.maxZ) / 2;
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(w, WORLD.SIDEWALK_Y, d),
+          sidewalkMat
+        );
+        slab.position.set(cx, WORLD.SIDEWALK_Y / 2, cz);
+        slab.receiveShadow = true;
+        this.root.add(slab);
 
-      // Granite curb highlight edges along both roads
-      const nsCurb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, WORLD.SIDEWALK_Y + 0.015, quadD),
-        curbMat
-      );
-      nsCurb.position.set(q.sx * (WORLD.NS_HALF_W + 0.22), (WORLD.SIDEWALK_Y + 0.015) / 2, cz);
-      nsCurb.receiveShadow = true;
-      this.root.add(nsCurb);
-
-      const ewCurb = new THREE.Mesh(
-        new THREE.BoxGeometry(quadW, WORLD.SIDEWALK_Y + 0.015, 0.45),
-        curbMat
-      );
-      ewCurb.position.set(cx, (WORLD.SIDEWALK_Y + 0.015) / 2, q.sz * (WORLD.EW_HALF_W + 0.22));
-      ewCurb.receiveShadow = true;
-      this.root.add(ewCurb);
+        // Granite curbs facing inner roads
+        if (zr.minZ > -240) {
+          const cN = new THREE.Mesh(new THREE.BoxGeometry(w, WORLD.SIDEWALK_Y + 0.015, 0.45), curbMat);
+          cN.position.set(cx, (WORLD.SIDEWALK_Y + 0.015) / 2, zr.minZ + 0.22);
+          this.root.add(cN);
+        }
+        if (zr.maxZ < 85) {
+          const cS = new THREE.Mesh(new THREE.BoxGeometry(w, WORLD.SIDEWALK_Y + 0.015, 0.45), curbMat);
+          cS.position.set(cx, (WORLD.SIDEWALK_Y + 0.015) / 2, zr.maxZ - 0.22);
+          this.root.add(cS);
+        }
+        if (xr.minX > -90) {
+          const cW = new THREE.Mesh(new THREE.BoxGeometry(0.45, WORLD.SIDEWALK_Y + 0.015, d), curbMat);
+          cW.position.set(xr.minX + 0.22, (WORLD.SIDEWALK_Y + 0.015) / 2, cz);
+          this.root.add(cW);
+        }
+        if (xr.maxX < 260) {
+          const cE = new THREE.Mesh(new THREE.BoxGeometry(0.45, WORLD.SIDEWALK_Y + 0.015, d), curbMat);
+          cE.position.set(xr.maxX - 0.22, (WORLD.SIDEWALK_Y + 0.015) / 2, cz);
+          this.root.add(cE);
+        }
+      }
     }
 
-    // Road markings helpers
     const whiteMat = new THREE.MeshStandardMaterial({ color: '#f3f5f8', roughness: 0.65 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: '#f5be3b', roughness: 0.6 });
     const busBlueMat = new THREE.MeshStandardMaterial({ color: '#2b7de9', roughness: 0.6 });
     const tactileYellowMat = new THREE.MeshStandardMaterial({ color: '#f7c93c', roughness: 0.7 });
+    const busTint = new THREE.MeshStandardMaterial({
+      color: '#2c5d99',
+      roughness: 0.85,
+      transparent: true,
+      opacity: 0.24,
+    });
 
     const addStripe = (x, z, w, d, mat, y = 0.012) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
@@ -241,108 +281,137 @@ export class GangnamWorld {
       this.root.add(m);
     };
 
-    // Gangnam-daero (N-S) Lane Markings & Iconic Seoul Blue Bus-Only Lane lines
-    for (const segZ of [-62, 62]) {
-      const segLen = 96;
-      // Central double yellow line flanking median
-      addStripe(-0.62, segZ, 0.16, segLen, yellowMat);
-      addStripe(0.62, segZ, 0.16, segLen, yellowMat);
-
-      // Blue bus-only lane dividers (between lane 1 and lane 2)
-      addStripe(-4.3, segZ, 0.22, segLen, busBlueMat);
-      addStripe(4.3, segZ, 0.22, segLen, busBlueMat);
-
-      // Subtle blue tint strip in central bus lanes (Gangnam-daero signature!)
-      const busTint = new THREE.MeshStandardMaterial({
-        color: '#2c5d99',
-        roughness: 0.85,
-        transparent: true,
-        opacity: 0.24,
-      });
-      addStripe(-2.5, segZ, 3.2, segLen, busTint, 0.008);
-      addStripe(2.5, segZ, 3.2, segLen, busTint, 0.008);
-
-      // Outer white dashed dividers (between lane 2 and lane 3)
-      for (let dz = -44; dz <= 44; dz += 7.0) {
-        const zPos = segZ + dz;
-        if (Math.abs(zPos) < 15.5) continue;
-        addStripe(-7.85, zPos, 0.16, 3.4, whiteMat);
-        addStripe(7.85, zPos, 0.16, 3.4, whiteMat);
+    // Gangnam-daero (X = 0) 6-lane segments: South of 강남, between 강남↔신논현, North of 신논현
+    const gnZSegs = [
+      { cz: 42, len: 52 },
+      { cz: -77.5, len: 122 },
+      { cz: -206, len: 68 },
+    ];
+    for (const seg of gnZSegs) {
+      addStripe(-0.62, seg.cz, 0.16, seg.len, yellowMat);
+      addStripe(0.62, seg.cz, 0.16, seg.len, yellowMat);
+      addStripe(-4.3, seg.cz, 0.22, seg.len, busBlueMat);
+      addStripe(4.3, seg.cz, 0.22, seg.len, busBlueMat);
+      addStripe(-2.5, seg.cz, 3.2, seg.len, busTint, 0.008);
+      addStripe(2.5, seg.cz, 3.2, seg.len, busTint, 0.008);
+      for (let dz = -seg.len / 2 + 3; dz <= seg.len / 2 - 3; dz += 7.5) {
+        addStripe(-7.85, seg.cz + dz, 0.16, 3.4, whiteMat);
+        addStripe(7.85, seg.cz + dz, 0.16, 3.4, whiteMat);
       }
     }
 
-    // Gangnam-daero Central Median Islands (North & South of crossroad)
+    // Gangnam-daero Central Median Islands + Bus Shelters
     const medianStoneMat = new THREE.MeshStandardMaterial({ color: '#cfc8ba', roughness: 0.8 });
     const hedgeMat = new THREE.MeshStandardMaterial({ color: '#4d8f56', roughness: 0.85 });
-    for (const sign of [-1, 1]) {
-      const medZ = sign * 33;
-      const medLen = 36;
-      const med = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, medLen), medianStoneMat);
-      med.position.set(0, 0.11, medZ);
-      med.castShadow = true;
+    for (const m of [{ z: 32, len: 28 }, { z: -77.5, len: 108 }, { z: -188, len: 28 }]) {
+      const med = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, m.len), medianStoneMat);
+      med.position.set(0, 0.11, m.z);
       med.receiveShadow = true;
       this.root.add(med);
-
-      const hedge = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, medLen - 3), hedgeMat);
-      hedge.position.set(0, 0.36, medZ);
-      hedge.castShadow = true;
+      const hedge = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, m.len - 3), hedgeMat);
+      hedge.position.set(0, 0.36, m.z);
       this.root.add(hedge);
-
-      this._addBoxCollider(0, medZ, 1.2, medLen);
+      this._addBoxCollider(0, m.z, 1.2, m.len);
     }
+    this._buildBusStopShelter(0, -34);
+    this._buildBusStopShelter(0, -118);
 
-    // Seoul Central Bus Stop Shelter on Gangnam-daero North Median (iconic!)
-    this._buildBusStopShelter(0, -24.5);
-
-    // Teheran-ro (E-W) Lane Markings
-    for (const segX of [-65, 65]) {
-      const segLen = 92;
-      addStripe(segX, -0.18, segLen, 0.15, yellowMat);
-      addStripe(segX, 0.18, segLen, 0.15, yellowMat);
-
-      for (let dx = -42; dx <= 42; dx += 7.0) {
-        const xPos = segX + dx;
-        if (Math.abs(xPos) < 19.2) continue;
-        addStripe(xPos, -4.05, 3.4, 0.16, whiteMat);
-        addStripe(xPos, 4.05, 3.4, 0.16, whiteMat);
+    // Nonhyeon-ro (X = 175) 4-lane segments: 역삼역 ↔ 언주역
+    for (const seg of gnZSegs) {
+      addStripe(WORLD.YEOKSAM_X - 0.18, seg.cz, 0.15, seg.len, yellowMat);
+      addStripe(WORLD.YEOKSAM_X + 0.18, seg.cz, 0.15, seg.len, yellowMat);
+      for (let dz = -seg.len / 2 + 3; dz <= seg.len / 2 - 3; dz += 7.5) {
+        addStripe(WORLD.YEOKSAM_X - 4.05, seg.cz + dz, 0.16, 3.4, whiteMat);
+        addStripe(WORLD.YEOKSAM_X + 4.05, seg.cz + dz, 0.16, 3.4, whiteMat);
       }
     }
 
-    // 4 Zebra Crosswalks (횡단보도) + Yellow Tactile Blocks (점자블록)
+    // Teheran-ro (Z = 0) AND Bongeunsa-ro (Z = -155) 4-lane segments
+    const ewXSegs = [
+      { cx: -52, len: 64 },
+      { cx: 89.5, len: 141 }, // Huge wide scenic avenue between 강남/신논현 and 역삼/언주!
+      { cx: 224, len: 70 },
+    ];
+    for (const roadZ of [0, WORLD.BONGEUNSA_Z]) {
+      for (const seg of ewXSegs) {
+        addStripe(seg.cx, roadZ - 0.18, seg.len, 0.15, yellowMat);
+        addStripe(seg.cx, roadZ + 0.18, seg.len, 0.15, yellowMat);
+        for (let dx = -seg.len / 2 + 3; dx <= seg.len / 2 - 3; dx += 7.5) {
+          addStripe(seg.cx + dx, roadZ - 4.05, 3.4, 0.16, whiteMat);
+          addStripe(seg.cx + dx, roadZ + 4.05, 3.4, 0.16, whiteMat);
+        }
+      }
+    }
+
+    // 16 Zebra Crosswalks + Yellow Tactile Blocks for ALL 4 stations
     for (const cw of WORLD.CROSSWALKS) {
       if (cw.axis === 'EW_WALK') {
-        // Stripes spanning X = -10.5..10.5
-        for (let sx = -10.0; sx <= 10.0; sx += 1.65) {
+        const halfW = (cw.xMax - cw.xMin) / 2;
+        for (let sx = cw.xMin + 1.4; sx <= cw.xMax - 1.4; sx += 1.65) {
           addStripe(sx, cw.centerZ, 0.78, 4.3, whiteMat, 0.015);
         }
-        // Yellow tactile paving blocks on both sidewalk approaches
-        addStripe(-WORLD.NS_HALF_W - 0.75, cw.centerZ, 0.7, 4.5, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
-        addStripe(WORLD.NS_HALF_W + 0.75, cw.centerZ, 0.7, 4.5, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
+        addStripe(cw.centerX - halfW - 0.75, cw.centerZ, 0.7, 4.5, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
+        addStripe(cw.centerX + halfW + 0.75, cw.centerZ, 0.7, 4.5, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
       } else {
-        // Stripes spanning Z = -6.8..6.8
-        for (let sz = -6.6; sz <= 6.6; sz += 1.65) {
+        for (let sz = cw.zMin + 1.2; sz <= cw.zMax - 1.2; sz += 1.65) {
           addStripe(cw.centerX, sz, 4.3, 0.78, whiteMat, 0.015);
         }
-        // Yellow tactile paving blocks on both sidewalk approaches
-        addStripe(cw.centerX, -WORLD.EW_HALF_W - 0.75, 4.5, 0.7, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
-        addStripe(cw.centerX, WORLD.EW_HALF_W + 0.75, 4.5, 0.7, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
+        addStripe(cw.centerX, cw.zMin - 0.75, 4.5, 0.7, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
+        addStripe(cw.centerX, cw.zMax + 0.75, 4.5, 0.7, tactileYellowMat, WORLD.SIDEWALK_Y + 0.012);
       }
     }
 
-    // Vehicle Stop Lines (정지선)
-    addStripe(-5.9, WORLD.STOP_LINES.SOUTHBOUND_Z, 10.2, 0.55, whiteMat, 0.016);
-    addStripe(5.9, WORLD.STOP_LINES.NORTHBOUND_Z, 10.2, 0.55, whiteMat, 0.016);
-    addStripe(WORLD.STOP_LINES.EASTBOUND_X, 4.05, 0.55, 6.8, whiteMat, 0.016);
-    addStripe(WORLD.STOP_LINES.WESTBOUND_X, -4.05, 0.55, 6.8, whiteMat, 0.016);
+    // Stop Lines & Intersection turn-guide diamonds at ALL 4 stations
+    const intersections = [
+      { ix: 0, iz: 0, ewOff: 18.6, nsW: 10.2, nsShift: 5.9 },
+      { ix: WORLD.YEOKSAM_X, iz: 0, ewOff: 14.9, nsW: 6.8, nsShift: 4.0 },
+      { ix: 0, iz: WORLD.BONGEUNSA_Z, ewOff: 18.6, nsW: 10.2, nsShift: 5.9 },
+      { ix: WORLD.YEOKSAM_X, iz: WORLD.BONGEUNSA_Z, ewOff: 14.9, nsW: 6.8, nsShift: 4.0 },
+    ];
+    for (const inter of intersections) {
+      addStripe(inter.ix - inter.nsShift, inter.iz - 14.8, inter.nsW, 0.55, whiteMat, 0.016);
+      addStripe(inter.ix + inter.nsShift, inter.iz + 14.8, inter.nsW, 0.55, whiteMat, 0.016);
+      addStripe(inter.ix - inter.ewOff, inter.iz + 4.05, 0.55, 6.8, whiteMat, 0.016);
+      addStripe(inter.ix + inter.ewOff, inter.iz - 4.05, 0.55, 6.8, whiteMat, 0.016);
 
-    // Intersection subtle dashed turn-guide diamond
-    const centerMark = new THREE.Mesh(
-      new THREE.RingGeometry(2.8, 3.05, 24),
-      new THREE.MeshStandardMaterial({ color: '#f5be3b', roughness: 0.7, transparent: true, opacity: 0.35 })
-    );
-    centerMark.rotation.x = -Math.PI / 2;
-    centerMark.position.y = 0.011;
-    this.root.add(centerMark);
+      const centerMark = new THREE.Mesh(
+        new THREE.RingGeometry(2.8, 3.05, 24),
+        new THREE.MeshStandardMaterial({ color: '#f5be3b', roughness: 0.7, transparent: true, opacity: 0.35 })
+      );
+      centerMark.rotation.x = -Math.PI / 2;
+      centerMark.position.set(inter.ix, 0.011, inter.iz);
+      this.root.add(centerMark);
+    }
+
+    // Green Korean Directional Road Signs at key corridor midpoints
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#37404c', metalness: 0.6, roughness: 0.4 });
+    const dirConfigs = [
+      { x: 85, z: -9.5, left: '← 강남역', right: '역삼역 →' },
+      { x: 85, z: -145.5, left: '← 신논현역', right: '언주역 →' },
+      { x: 13.5, z: -76, left: '← 신논현', right: '강남역 →' },
+      { x: 165.5, z: -76, left: '← 언주역', right: '역삼역 →' },
+    ];
+    for (const dc of dirConfigs) {
+      const tex = createRoadDirectionSignTexture(dc.left, dc.right);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: '#ffffff',
+        emissiveMap: tex,
+        emissiveIntensity: 0.25,
+        roughness: 0.4,
+      });
+      this.nightEmissiveMaterials.push(mat);
+      const g = new THREE.Group();
+      g.position.set(dc.x, WORLD.SIDEWALK_Y, dc.z);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4.2, 8), poleMat);
+      pole.position.y = 2.1;
+      g.add(pole);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.18, 0.16), mat);
+      board.position.y = 4.05;
+      g.add(board);
+      this.root.add(g);
+      this._addCircleCollider(dc.x, dc.z, 0.25);
+    }
   }
 
   _buildBusStopShelter(x, z) {
@@ -442,8 +511,8 @@ export class GangnamWorld {
         }
       }
 
-      // Crisp Korean Gangnam Station Signboard on front & back
-      const signTex = createSubwaySignTexture(ex.exitNum, ex.line);
+      // Crisp Korean Station Signboard (강남역 / 역삼역)
+      const signTex = createSubwaySignTexture(ex.exitNum, ex.line, ex.stationName, ex.stationEn);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
         emissive: '#ffffff',
@@ -457,8 +526,8 @@ export class GangnamWorld {
       frontSign.position.set(0, 3.05, 2.55);
       g.add(frontSign);
 
-      // Iconic Seoul green/red totem pole right next to entrance
-      const lineColor = ex.line === '2호선' ? '#2db44c' : '#d62839';
+      // Iconic Seoul green(2)/gold(9)/red(Sinbundang) totem pole right next to entrance
+      const lineColor = ex.line === '2호선' ? '#2db44c' : ex.line === '9호선' ? '#c9a13b' : '#d62839';
       const totem = new THREE.Mesh(
         new THREE.BoxGeometry(0.42, 3.4, 0.22),
         new THREE.MeshStandardMaterial({ color: '#242b33', roughness: 0.4 })
@@ -625,6 +694,130 @@ export class GangnamWorld {
     }
   }
 
+  _buildIndoorLobbies() {
+    const marbleMat = new THREE.MeshStandardMaterial({ color: '#f5f1ea', roughness: 0.35, metalness: 0.08 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.72 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.4, metalness: 0.5 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#bfe4f5',
+      transparent: true,
+      opacity: 0.32,
+      roughness: 0.12,
+    });
+    const elevatorMat = new THREE.MeshStandardMaterial({ color: '#9aa7b8', metalness: 0.7, roughness: 0.28 });
+    const woodDeskMat = new THREE.MeshStandardMaterial({ color: '#b5835a', roughness: 0.65 });
+
+    for (const lb of LOBBY_BUILDINGS) {
+      const g = new THREE.Group();
+      g.position.set(lb.x, WORLD.SIDEWALK_Y, lb.z);
+      const rotY = lb.facing === 'N' ? Math.PI : 0; // local +Z is always the open entrance doorway!
+      g.rotation.y = rotY;
+
+      const W = lb.width;
+      const D = lb.depth;
+      const H = lb.height;
+      const wallT = 0.36;
+
+      // Bright marble indoor floor (slightly raised by 0.02 so zero z-fighting)
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, 0.04, D - 0.1), marbleMat);
+      floor.position.y = 0.02;
+      floor.receiveShadow = true;
+      g.add(floor);
+
+      // Welcome mat right inside the wide open automatic door (+Z)
+      const mat = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 0.05, 1.5),
+        new THREE.MeshStandardMaterial({ color: lb.accentColor, roughness: 0.9 })
+      );
+      mat.position.set(0, 0.026, D / 2 - 1.1);
+      g.add(mat);
+
+      // Back wall (-Z)
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(W, H, wallT), wallMat);
+      backWall.position.set(0, H / 2, -D / 2 + wallT / 2);
+      backWall.castShadow = true;
+      backWall.receiveShadow = true;
+      g.add(backWall);
+
+      // Elevator doors on back wall inside lobby (makes it feel unmistakably indoor!)
+      for (const ex of [-2.4, 2.4]) {
+        const elev = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.5, 0.12), elevatorMat);
+        elev.position.set(ex, 1.25, -D / 2 + wallT + 0.05);
+        g.add(elev);
+      }
+
+      // Cozy lobby reception counter behind the customer
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.95, 0.8), woodDeskMat);
+      desk.position.set(0, 0.475, -D / 2 + 1.15);
+      g.add(desk);
+
+      // Left & Right walls (part glass so player sees the customer clearly from outside!)
+      for (const sx of [-1, 1]) {
+        const sideWallBase = new THREE.Mesh(new THREE.BoxGeometry(wallT, 1.1, D), wallMat);
+        sideWallBase.position.set(sx * (W / 2 - wallT / 2), 0.55, 0);
+        g.add(sideWallBase);
+
+        const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.12, H - 1.2, D - 0.8), glassMat);
+        sideGlass.position.set(sx * (W / 2 - wallT / 2), 1.1 + (H - 1.2) / 2, 0);
+        g.add(sideGlass);
+      }
+
+      // Front glass flanking panels leaving a WIDE 5.0m open automatic sliding door in the middle!
+      const sidePanelW = (W - 5.0) / 2;
+      for (const sx of [-1, 1]) {
+        const fp = new THREE.Mesh(new THREE.BoxGeometry(sidePanelW, H - 0.4, 0.16), glassMat);
+        fp.position.set(sx * (2.5 + sidePanelW / 2), (H - 0.4) / 2, D / 2 - 0.1);
+        g.add(fp);
+
+        // Open sliding door leaf frame flanking entrance
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.2, 0.28), frameMat);
+        jamb.position.set(sx * 2.5, 1.6, D / 2 - 0.1);
+        g.add(jamb);
+      }
+
+      // Semi-translucent canopy ceiling so you can STILL see the robot clearly when inside!
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(W + 0.4, 0.35, D + 0.8),
+        new THREE.MeshStandardMaterial({
+          color: '#dce5ed',
+          transparent: true,
+          opacity: 0.72,
+          roughness: 0.4,
+        })
+      );
+      roof.position.set(0, H, 0.3);
+      g.add(roof);
+
+      // Accent parapet beam & bright lobby signboard
+      const signTex = createStoreSignTexture(lb.name, lb.subtitle, lb.accentColor, '#ffffff', '🏢');
+      const signMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: '#ffffff',
+        emissiveMap: signTex,
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
+      });
+      this.nightEmissiveMaterials.push(signMat);
+
+      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.35, 0.26), signMat);
+      signBoard.position.set(0, H - 0.25, D / 2 + 0.28);
+      g.add(signBoard);
+
+      // Warm interior ceiling lobby light!
+      const lobbyLight = new THREE.PointLight('#fff0cc', 10, 18, 1.4);
+      lobbyLight.position.set(0, H - 0.9, 0.5);
+      g.add(lobbyLight);
+
+      this.root.add(g);
+
+      // Add colliders ONLY on Left, Right, and Back walls (front doorway stays WIDE OPEN!)
+      const backZ = lb.facing === 'N' ? lb.z + D / 2 - wallT / 2 : lb.z - D / 2 + wallT / 2;
+      this._addBoxCollider(lb.x, backZ, W, wallT + 0.2);
+      this._addBoxCollider(lb.x - W / 2 + wallT / 2, lb.z, wallT + 0.2, D);
+      this._addBoxCollider(lb.x + W / 2 - wallT / 2, lb.z, wallT + 0.2, D);
+    }
+  }
+
   _buildSkyline() {
     // Stylized Gangnam modern glass towers & pastel urban blocks surrounding the playable plaza
     const towerSpecs = [
@@ -651,6 +844,19 @@ export class GangnamWorld {
       { x: -53, z: 22, w: 13, d: 15, h: 35, tint: '#8d9aa6', cols: 6, rows: 15 },
       { x: -24, z: 43, w: 12, d: 11, h: 26, tint: '#a19385', cols: 6, rows: 11 },
       { x: -50, z: 48, w: 16, d: 16, h: 54, tint: '#4a627d', cols: 8, rows: 21 },
+
+      // Teheran-ro & Central Yeoksam Block Landmarks (based on real Naver Map!)
+      { x: 75, z: -38, w: 16, d: 14, h: 48, tint: '#537696', cols: 8, rows: 20, billboard: ['역삼역 · 언주역', 'TEHERAN-RO 2호선', '#16b87b', '#3882f6'] },
+      { x: 88, z: -88, w: 18, d: 16, h: 52, tint: '#6f879e', cols: 8, rows: 20, billboard: ['역삼타운 · 노보텔', 'GANGNAM ↔ EONJU', '#f28b50', '#d65db1'] },
+      { x: 90, z: -128, w: 18, d: 14, h: 42, tint: '#96a8ba', cols: 8, rows: 16, billboard: ['차병원 · 언주역', '9호선 봉은사로', '#c9a13b', '#49a89a'] },
+      { x: 105, z: -182, w: 16, d: 14, h: 46, tint: '#5e7c99', cols: 7, rows: 18 },
+      { x: 205, z: -38, w: 16, d: 15, h: 60, tint: '#4a6a8c', cols: 8, rows: 22, billboard: ['GS타워 · 역삼역', 'YEOKSAM STATION', '#f2785c', '#f5b841'] },
+      { x: 205, z: 32, w: 16, d: 15, h: 48, tint: '#5c7c9e', cols: 7, rows: 20 },
+      { x: 205, z: -178, w: 16, d: 14, h: 50, tint: '#567896', cols: 8, rows: 20, billboard: ['센트럴타워 · 언주', 'LINE 9 EONJU', '#c9a13b', '#3a7bd5'] },
+      { x: -38, z: -125, w: 15, d: 15, h: 54, tint: '#506e8c', cols: 8, rows: 22, billboard: ['신논현 · 교보타워', 'SINNONHYEON', '#d62839', '#c9a13b'] },
+      { x: -38, z: -182, w: 14, d: 14, h: 42, tint: '#6f879e', cols: 7, rows: 16 },
+      { x: 46, z: -178, w: 15, d: 14, h: 44, tint: '#798da3', cols: 7, rows: 17 },
+      { x: 120, z: 32, w: 16, d: 14, h: 42, tint: '#6483a1', cols: 7, rows: 17 },
     ];
 
     const roofMat = new THREE.MeshStandardMaterial({ color: '#d7dce3', roughness: 0.75 });
@@ -686,11 +892,11 @@ export class GangnamWorld {
       this.root.add(crown);
 
       // Register collider for buildings inside/near playable bounds
-      if (Math.abs(t.x) < WORLD.BOUND + 8 && Math.abs(t.z) < WORLD.BOUND + 8) {
+      if (t.x > WORLD.MIN_X - 10 && t.x < WORLD.MAX_X + 10 && t.z > WORLD.MIN_Z - 10 && t.z < WORLD.MAX_Z + 10) {
         this._addBoxCollider(t.x, t.z, t.w + 0.3, t.d + 0.3);
       }
 
-      // Iconic Gangnam LED Media Billboard facing the intersection!
+      // Iconic LED Media Billboard facing nearest station intersection!
       if (t.billboard) {
         const [headline, subline, ga, gb] = t.billboard;
         const bbTex = createBillboardTexture(headline, subline, ga, gb);
@@ -703,16 +909,17 @@ export class GangnamWorld {
         });
         this.nightEmissiveMaterials.push(bbMat);
 
+        const focusX = t.x > 88 ? WORLD.YEOKSAM_X : 0;
+        const focusZ = t.z < -78 ? WORLD.BONGEUNSA_Z : 0;
         const bbMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 5.2), bbMat);
-        // Place on corner face looking toward (0,0)
-        const dirX = -Math.sign(t.x);
-        const dirZ = -Math.sign(t.z);
+        const dirX = -Math.sign(t.x - focusX) || 0;
+        const dirZ = -Math.sign(t.z - focusZ) || 0;
         bbMesh.position.set(
           t.x + dirX * (t.w / 2 + 0.15),
           WORLD.SIDEWALK_Y + 12.5,
           t.z + dirZ * (t.d / 2 - 2.0)
         );
-        bbMesh.lookAt(0, WORLD.SIDEWALK_Y + 12.5, 0);
+        bbMesh.lookAt(focusX, WORLD.SIDEWALK_Y + 12.5, focusZ);
         this.root.add(bbMesh);
       }
     }
@@ -742,6 +949,20 @@ export class GangnamWorld {
       // Cozy plaza accents
       { x: -22.0, z: -30.5, type: 'cherry' },
       { x: 24.5, z: 31.5, type: 'ginkgo' },
+      // Teheran-ro corridor trees toward Yeoksam Station
+      { x: 52.0, z: -9.6, type: 'ginkgo' },
+      { x: 64.5, z: -9.6, type: 'cherry' },
+      { x: 76.5, z: -9.6, type: 'ginkgo' },
+      { x: 52.0, z: 9.6, type: 'cherry' },
+      { x: 66.5, z: 9.6, type: 'ginkgo' },
+      { x: 77.5, z: 9.6, type: 'cherry' },
+      // Yeoksam Station (Nonhyeon-ro) trees
+      { x: 90.0, z: -23.0, type: 'ginkgo' },
+      { x: 90.0, z: 23.0, type: 'cherry' },
+      { x: 110.0, z: -23.0, type: 'cherry' },
+      { x: 110.0, z: 23.0, type: 'ginkgo' },
+      { x: 124.5, z: -9.6, type: 'ginkgo' },
+      { x: 136.0, z: 9.6, type: 'cherry' },
     ];
 
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#785741', roughness: 0.9 });
@@ -789,6 +1010,9 @@ export class GangnamWorld {
     const lampCoords = [
       [-13.0, -17.5], [13.0, -17.5], [13.0, 17.5], [-13.0, 17.5],
       [-29.5, -9.2], [29.5, -9.2], [29.5, 9.2], [-29.5, 9.2],
+      // Teheran-ro corridor & Yeoksam Station lamps
+      [56.0, -9.2], [56.0, 9.2], [72.0, -9.2], [72.0, 9.2],
+      [90.2, -17.5], [109.8, -17.5], [109.8, 17.5], [90.2, 17.5],
     ];
     const poleMat = new THREE.MeshStandardMaterial({ color: '#37404c', metalness: 0.6, roughness: 0.4 });
 
@@ -983,6 +1207,76 @@ export class GangnamWorld {
     }
   }
 
+  _buildTaxiStands() {
+    for (const stand of TAXI_STANDS) {
+      const char = this._createStylizedPerson(stand.shirtColor, stand.hairColor);
+      char.group.position.set(stand.pos.x, WORLD.SIDEWALK_Y, stand.pos.z);
+      char.group.rotation.y = Math.atan2(0 - stand.pos.x, 0 - stand.pos.z);
+      this.root.add(char.group);
+
+      // Glowing yellow taxi pickup ring
+      const zone = new THREE.Group();
+      zone.position.set(stand.pos.x, WORLD.SIDEWALK_Y + 0.03, stand.pos.z);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#ffd43b',
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.65, 28), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      zone.add(ring);
+
+      const beacon = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32, 0.7, 6),
+        new THREE.MeshStandardMaterial({
+          color: '#ffd43b',
+          emissive: '#ffb800',
+          emissiveIntensity: 0.9,
+          roughness: 0.25,
+        })
+      );
+      beacon.rotation.x = Math.PI;
+      beacon.position.y = 2.6;
+      zone.add(beacon);
+
+      this.root.add(zone);
+
+      this.taxiStands.set(stand.id, {
+        ...char,
+        data: stand,
+        zone,
+        ring,
+        ringMat,
+        beacon,
+        available: true,
+      });
+    }
+  }
+
+  /**
+   * Creates a cute 3D miniature passenger to ride on TOP of deliverybot2's lid!
+   */
+  createPassengerMesh(shirtColor, hairColor) {
+    const p = this._createStylizedPerson(shirtColor, hairColor);
+    // Cute seated/standing riding pose
+    p.legL.rotation.x = -1.2;
+    p.legR.rotation.x = -1.2;
+    p.armLPivot.rotation.z = 1.1;
+    p.armRPivot.rotation.z = -1.1;
+    p.group.scale.setScalar(0.72);
+    return p.group;
+  }
+
+  setTaxiStandAvailable(standId, available) {
+    const st = this.taxiStands.get(standId);
+    if (!st) return;
+    st.available = available;
+    st.group.visible = available;
+    st.zone.visible = available;
+  }
+
   _buildAmbientWalkers() {
     // Gentle strolling Seoul pedestrians along the wide sidewalks
     const routes = [
@@ -992,6 +1286,11 @@ export class GangnamWorld {
       { a: [-15.2, 19], b: [-15.2, 35], shirt: '#d7bde2', hair: '#231f24' },
       { a: [-22, -10.2], b: [-39, -10.2], shirt: '#f5b7b1', hair: '#33251f' },
       { a: [22, 11.5], b: [38, 11.5], shirt: '#f9e79f', hair: '#212228' },
+      // Strolling pedestrians along Teheran-ro & Yeoksam Station
+      { a: [42, -11.2], b: [66, -11.2], shirt: '#7ec8e3', hair: '#232026' },
+      { a: [48, 11.2], b: [72, 11.2], shirt: '#f5b041', hair: '#33241d' },
+      { a: [88, -20], b: [88, -34], shirt: '#a9dfbf', hair: '#26232b' },
+      { a: [112, 20], b: [112, 34], shirt: '#d2b4de', hair: '#2d221f' },
     ];
 
     routes.forEach((r, idx) => {
@@ -1025,9 +1324,9 @@ export class GangnamWorld {
     ];
 
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 90;
+      positions[i * 3] = WORLD.MIN_X + Math.random() * (WORLD.MAX_X - WORLD.MIN_X);
       positions[i * 3 + 1] = 1.0 + Math.random() * 14;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+      positions[i * 3 + 2] = WORLD.MIN_Z + Math.random() * (WORLD.MAX_Z - WORLD.MIN_Z);
 
       const c = palette[i % palette.length];
       colors[i * 3] = c.r;
@@ -1053,22 +1352,30 @@ export class GangnamWorld {
     this.petalSystem = { points, geo, speeds, count };
   }
 
-  setActiveStore(storeId) {
+  setActiveStores(storeIdsSet) {
     for (const [id, z] of this.storeZones.entries()) {
-      z.active = id === storeId;
+      z.active = storeIdsSet.has(id);
       z.beacon.visible = z.active;
-      z.ringMat.opacity = z.active ? 0.85 : 0.22;
-      z.discMat.opacity = z.active ? 0.26 : 0.07;
+      z.ringMat.opacity = z.active ? 0.85 : 0.25;
+      z.discMat.opacity = z.active ? 0.26 : 0.08;
     }
   }
 
-  setActiveCustomer(customerId) {
+  setActiveStore(storeId) {
+    this.setActiveStores(storeId ? new Set([storeId]) : new Set());
+  }
+
+  setActiveCustomers(customerIdsSet) {
     for (const [id, c] of this.customerNPCs.entries()) {
-      c.active = id === customerId;
+      c.active = customerIdsSet.has(id);
       c.beacon.visible = c.active;
       c.ringMat.opacity = c.active ? 0.85 : 0.0;
       c.discMat.opacity = c.active ? 0.26 : 0.0;
     }
+  }
+
+  setActiveCustomer(customerId) {
+    this.setActiveCustomers(customerId ? new Set([customerId]) : new Set());
   }
 
   triggerCustomerHappy(customerId) {
@@ -1122,6 +1429,16 @@ export class GangnamWorld {
       }
     }
 
+    // Animate waving taxi passengers waiting for a ride!
+    for (const ts of this.taxiStands.values()) {
+      if (!ts.available) continue;
+      ts.armRPivot.rotation.z = -2.45 + Math.sin(elapsed * 8.0) * 0.36;
+      const pulse = 1 + Math.sin(elapsed * 4.0) * 0.08;
+      ts.ring.scale.set(pulse, pulse, 1);
+      ts.beacon.position.y = 2.55 + Math.sin(elapsed * 3.6) * 0.24;
+      ts.beacon.rotation.y = elapsed * 2.2;
+    }
+
     // Animate strolling ambient pedestrians
     for (const w of this.ambientWalkers) {
       if (w.waveTimer > 0) {
@@ -1162,8 +1479,8 @@ export class GangnamWorld {
         let z = pos.getZ(i) + Math.cos(elapsed * 0.5 + i * 1.3) * dt * 0.45;
         if (y < 0.3) {
           y = 13.5 + Math.random() * 3;
-          x = (Math.random() - 0.5) * 86;
-          z = (Math.random() - 0.5) * 86;
+          x = WORLD.MIN_X + Math.random() * (WORLD.MAX_X - WORLD.MIN_X);
+          z = WORLD.MIN_Z + Math.random() * (WORLD.MAX_Z - WORLD.MIN_Z);
         }
         pos.setXYZ(i, x, y, z);
       }

@@ -15,12 +15,25 @@ const startBtn = document.getElementById('start-btn');
 const loadingStatus = document.getElementById('loading-status');
 const hud = document.getElementById('hud');
 
-const orderBadge = document.getElementById('order-badge');
-const orderDist = document.getElementById('order-dist');
-const orderIcon = document.getElementById('order-icon');
-const orderItemName = document.getElementById('order-item-name');
-const orderRoute = document.getElementById('order-route');
-const orderHint = document.getElementById('order-hint');
+const energyText = document.getElementById('energy-text');
+const energyBars = document.getElementById('energy-bars');
+const cargoCount = document.getElementById('cargo-count');
+const ordersList = document.getElementById('orders-list');
+const taxiCard = document.getElementById('taxi-card');
+const taxiTimer = document.getElementById('taxi-timer');
+const taxiDest = document.getElementById('taxi-dest');
+const gameOverOverlay = document.getElementById('gameover-overlay');
+const goDelivered = document.getElementById('go-delivered');
+const goPassengers = document.getElementById('go-passengers');
+const goPoints = document.getElementById('go-points');
+const restartBtn = document.getElementById('restart-btn');
+const offerCard = document.getElementById('offer-card');
+const offerReward = document.getElementById('offer-reward');
+const offerIcon = document.getElementById('offer-icon');
+const offerItem = document.getElementById('offer-item');
+const offerRoute = document.getElementById('offer-route');
+const btnOfferAccept = document.getElementById('btn-offer-accept');
+const btnOfferDecline = document.getElementById('btn-offer-decline');
 
 const cwBanner = document.getElementById('crosswalk-banner');
 const cwDot = document.getElementById('cw-dot');
@@ -44,6 +57,7 @@ const upgradeModal = document.getElementById('upgrade-modal');
 const closeUpgradeBtn = document.getElementById('close-upgrade');
 const upgradeList = document.getElementById('upgrade-list');
 const minimapCanvas = document.getElementById('minimap-canvas');
+const zoneBadge = document.getElementById('zone-badge');
 
 // Renderer & Scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -75,10 +89,52 @@ function showToast(text, tone = '') {
   }, 2900);
 }
 
+let gameOver = false;
+
+function renderEnergyUI() {
+  const e = bot.energy;
+  const max = bot.maxEnergy;
+  energyText.textContent = `${e} / ${max}`;
+  energyText.style.color = e <= 2 ? '#e84556' : e <= 5 ? '#c46c0e' : '#0e8a5c';
+  energyBars.innerHTML = '';
+  for (let i = 0; i < max; i++) {
+    const seg = document.createElement('div');
+    if (i < e) {
+      seg.className = `energy-seg ${e <= 2 ? 'low' : e <= 5 ? 'warn' : ''}`;
+    } else {
+      seg.className = 'energy-seg empty';
+    }
+    energyBars.appendChild(seg);
+  }
+}
+
+function triggerGameOver() {
+  if (gameOver) return;
+  gameOver = true;
+  bot.isLocked = true;
+  goDelivered.textContent = String(delivery.completedCount);
+  goPassengers.textContent = String(delivery.passengersDelivered);
+  goPoints.textContent = `${delivery.points} ★`;
+  gameOverOverlay.classList.remove('hidden');
+}
+
+function restartGame() {
+  gameOver = false;
+  gameOverOverlay.classList.add('hidden');
+  bot.reset();
+  delivery.reset();
+  renderEnergyUI();
+  updateOrderUI(delivery.getHudSnapshot());
+  showToast('다시 출발! 에너지 10/10 완전 충전 완료 ⚡', 'mint');
+}
+
+restartBtn.addEventListener('click', restartGame);
+
 let quoteTimeout = null;
 function showQuote(data) {
   quoteCustomer.textContent = data.customerName;
-  const bonusLabel = data.safeBonus > 0 ? ` (안전 +${data.safeBonus})` : '';
+  const label = data.bonusLabel || '보너스';
+  const bonusLabel = data.safeBonus > 0 ? ` (${label} +${data.safeBonus})` : '';
   quoteReward.textContent = `+${data.earned} ★${bonusLabel}`;
   quoteText.textContent = `"${data.quote}"`;
   quoteCard.classList.remove('hidden');
@@ -92,7 +148,7 @@ let delivery = null;
 
 const traffic = new TrafficSystem(scene, world, {
   onPedGreen: (walkAxis) => {
-    if (!gameStarted) return;
+    if (!gameStarted || gameOver) return;
     const bp = bot.getPosition();
     const cw = traffic.getRobotCrosswalkStatus(bp.x, bp.z);
     if (cw && cw.crosswalk.axis === walkAxis) {
@@ -100,24 +156,52 @@ const traffic = new TrafficSystem(scene, world, {
     }
   },
   onHonk: () => {
-    if (!gameStarted) return;
+    if (!gameStarted || gameOver) return;
     sound.playSoftHorn();
     showToast('빵빵! 차가 지나가고 있어요, 잠시 조심해요 🚗', 'warn');
   },
   onRobotBump: (pushX, pushZ) => {
-    if (!gameStarted) return;
+    if (!gameStarted || gameOver) return;
     const triggered = bot.applyCarBump(pushX, pushZ);
     if (triggered) {
       sound.playBump();
       delivery?.notifyCarBump();
       statStreak.textContent = '0';
-      showToast('앗, 깜짝이야! 신호등을 확인하고 안전하게 건너요 >_<', 'warn');
+      renderEnergyUI();
+      if (bot.energy <= 0) {
+        triggerGameOver();
+      } else {
+        showToast(`앗! 에너지가 깎였어요 (${bot.energy}/${bot.maxEnergy}) 조심하세요!`, 'warn');
+      }
     }
   },
 });
 
+function renderIncomingOffer(offer) {
+  if (!offer) {
+    offerCard.classList.add('hidden');
+    return;
+  }
+  const lobbyTag = offer.customer.indoor ? '🏢 ' : '';
+  offerIcon.textContent = offer.item.icon;
+  offerItem.textContent = offer.item.name;
+  offerReward.textContent = `+${offer.item.reward} ★`;
+  offerRoute.textContent = `${offer.store.name} → ${lobbyTag}${offer.customer.name}`;
+  offerCard.classList.remove('hidden');
+}
+
+btnOfferAccept.addEventListener('click', () => {
+  sound.init();
+  delivery.acceptOffer();
+});
+
+btnOfferDecline.addEventListener('click', () => {
+  delivery.declineOffer();
+});
+
 delivery = new DeliveryManager(scene, world, bot, traffic, sound, {
-  onOrderChange: (snap) => updateOrderUI(snap),
+  onOfferChange: (offer) => renderIncomingOffer(offer),
+  onOrdersUpdate: (snap) => updateOrderUI(snap),
   onStatusToast: (msg, tone) => showToast(msg, tone),
   onDeliveryComplete: (data) => showQuote(data),
   onPointsChange: (pts, count, streak) => {
@@ -130,27 +214,49 @@ delivery = new DeliveryManager(scene, world, bot, traffic, sound, {
 
 function updateOrderUI(snap) {
   if (!snap) return;
-  const isPickupPhase = snap.state === 'TO_PICKUP' || snap.state === 'LOADING';
+  cargoCount.textContent = `${snap.orders.length}/${snap.maxCargo}`;
 
-  orderBadge.className = `status-badge ${isPickupPhase ? 'mint' : 'amber'}`;
-  if (snap.state === 'TO_PICKUP') {
-    orderBadge.textContent = '매장 픽업 이동';
-    orderHint.textContent = `${snap.store.name} 앞 초록색 존에 멈추면 뚜껑이 스르륵 열려요`;
-  } else if (snap.state === 'LOADING') {
-    orderBadge.textContent = '뚜껑 열림 · 적재 중';
-    orderHint.textContent = '로봇 윗부분 뚜껑이 슬라이드되어 상품을 싣고 있어요!';
-  } else if (snap.state === 'TO_CUSTOMER') {
-    orderBadge.textContent = '손님께 배달 중';
-    orderHint.textContent = '강남대로·테헤란로 초록 신호등에 맞춰 안전하게 건너요 🚦';
+  if (snap.orders.length === 0) {
+    ordersList.innerHTML = `<div class="order-empty">곧 새 배달 주문이 도착해요! 주문이 오면 <strong>수락(F)</strong>을 눌러 매장에서 픽업하세요.</div>`;
   } else {
-    orderBadge.textContent = '뚜껑 열림 · 전달 중';
-    orderHint.textContent = '손님께 따뜻하게 상품을 전달하고 있어요 ✨';
+    ordersList.innerHTML = '';
+    for (const o of snap.orders) {
+      const isPickup = o.status === 'TO_PICKUP';
+      const sec = Math.max(0, Math.ceil(o.timeLeft));
+      const chipCls = isPickup ? '' : sec <= 15 ? 'danger' : sec <= 35 ? 'warn' : '';
+      const tagHtml = isPickup
+        ? `<span class="order-tag pickup">픽업</span>`
+        : o.indoor
+          ? `<span class="order-tag lobby">🏢 로비</span>`
+          : '';
+      const destText = isPickup
+        ? `${o.storeName} (${o.dist}m)`
+        : `${o.customerName} (${o.dist}m)`;
+      const row = document.createElement('div');
+      row.className = 'order-mini-row';
+      row.innerHTML = `
+        <div class="order-mini-left">
+          <span class="order-mini-emoji">${o.item.icon}</span>
+          <div style="min-width:0">
+            <div class="order-mini-title">${tagHtml}${o.item.name}</div>
+            <div class="order-mini-dest">→ ${destText}</div>
+          </div>
+        </div>
+        <span class="timer-chip ${chipCls}">${isPickup ? '대기' : `${sec}초`}</span>
+      `;
+      ordersList.appendChild(row);
+    }
   }
 
-  orderIcon.textContent = snap.item.icon;
-  orderItemName.textContent = snap.item.name;
-  orderRoute.textContent = `${snap.store.name} → ${snap.customer.name}`;
-  orderDist.textContent = `${Math.round(snap.distance)}m`;
+  if (snap.passenger) {
+    taxiCard.classList.remove('hidden');
+    const sec = Math.max(0, Math.ceil(snap.passenger.timeLeft));
+    taxiTimer.textContent = `${sec}초`;
+    taxiTimer.className = `timer-chip ${sec <= 15 ? 'danger' : sec <= 35 ? 'warn' : ''}`;
+    taxiDest.textContent = `목적지: ${snap.passenger.destStation} (${snap.passenger.dist}m)`;
+  } else {
+    taxiCard.classList.add('hidden');
+  }
 }
 
 // Upgrades Modal Renderer
@@ -212,6 +318,10 @@ window.addEventListener('keydown', (e) => {
   if (!gameStarted) {
     if (code === 'Enter' || code === 'Space') startGame();
     return;
+  }
+
+  if (code === 'KeyF') {
+    if (delivery.acceptOffer()) return;
   }
 
   if (code === 'KeyE') {
@@ -333,8 +443,9 @@ function startGame() {
   sound.playRobotBeep();
   titleOverlay.classList.add('hidden');
   hud.classList.remove('hidden');
-  updateOrderUI(delivery.getOrderSnapshot());
-  showToast('강남역 배달 시작! 먼저 가까운 카페에서 음료를 실어요 ☕', 'mint');
+  renderEnergyUI();
+  updateOrderUI(delivery.getHudSnapshot());
+  showToast('강남·역삼·신논현·언주 배달 시작! 매장 초록원 & 택시 노란원으로 이동해요 🚕', 'mint');
 }
 
 startBtn.addEventListener('click', startGame);
@@ -346,7 +457,8 @@ bot
     modelReady = true;
     startBtn.disabled = false;
     loadingStatus.textContent = 'deliverybot2 준비 완료! 언제든 출발할 수 있어요 ✨';
-    updateOrderUI(delivery.getOrderSnapshot());
+    renderEnergyUI();
+    updateOrderUI(delivery.getHudSnapshot());
   })
   .catch((err) => {
     console.error('Failed to load deliverybot2.glb:', err);
@@ -398,9 +510,10 @@ function animate() {
 
   // Update simulation systems
   world.update(dt, elapsed);
-  bot.update(dt, elapsed, moveInput, isBoosting);
+  bot.update(dt, elapsed, gameOver ? new THREE.Vector3() : moveInput, isBoosting && !gameOver);
+  world.updateShadowFocus(bot.getPosition().x, bot.getPosition().z);
   traffic.update(dt, elapsed, bot.getPosition(), bot.radius);
-  if (gameStarted) {
+  if (gameStarted && !gameOver) {
     delivery.update(dt, elapsed);
   }
 
@@ -437,15 +550,12 @@ function animate() {
     camera.lookAt(camState.currentLook);
   }
 
-  // Update HUD distance, crosswalk live status banner, and minimap at ~20Hz
+  // Update HUD timers, crosswalk live status banner, and 4-station minimap at ~10Hz
   uiSyncAccum += dt;
-  if (gameStarted && uiSyncAccum >= 0.05) {
+  if (gameStarted && uiSyncAccum >= 0.1) {
     uiSyncAccum = 0;
 
-    const snap = delivery.getOrderSnapshot();
-    if (snap) {
-      orderDist.textContent = `${Math.round(snap.distance)}m`;
-    }
+    updateOrderUI(delivery.getHudSnapshot());
     btnLid.classList.toggle('active', bot.lidTargetOpen > 0.5);
 
     const cw = traffic.getRobotCrosswalkStatus(bp.x, bp.z);
@@ -456,16 +566,30 @@ function animate() {
       if (cw.walkState === 'green') {
         cwDot.className = `cw-dot green ${cw.blinking ? 'blink' : ''}`;
         cwText.textContent = cw.blinking
-          ? '초록불 깜빡임 · 서둘러 건너거나 다음 신호를 기다려요!'
-          : '보행자 초록불 · 안전하게 횡단보도를 건너세요!';
+          ? `${cw.crosswalk.station} 초록불 깜빡임 · 서둘러 건너세요!`
+          : `${cw.crosswalk.station} 보행자 초록불 · 안전하게 건너세요!`;
       } else {
         cwDot.className = 'cw-dot red';
         cwText.textContent = cw.insideRoad
-          ? '보행자 빨간불 · 다가오는 차를 피해 빠르게 인도로 이동해요!'
-          : '보행자 빨간불 · 잠시 기다렸다가 안전하게 건너요!';
+          ? `${cw.crosswalk.station} 빨간불 · 빠르게 인도로 이동해요!`
+          : `${cw.crosswalk.station} 빨간불 · 신호를 기다려요!`;
       }
     } else {
       cwBanner.classList.add('hidden');
+    }
+
+    if (zoneBadge) {
+      const north = bp.z < -78;
+      const east = bp.x > 88;
+      if (Math.abs(bp.x) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '강남역';
+      else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '역삼역';
+      else if (Math.abs(bp.x) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '신논현역';
+      else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '언주역';
+      else if (Math.abs(bp.z) < 22) zoneBadge.textContent = '테헤란로';
+      else if (Math.abs(bp.z + 155) < 22) zoneBadge.textContent = '봉은사로';
+      else if (Math.abs(bp.x) < 24) zoneBadge.textContent = '강남대로';
+      else if (Math.abs(bp.x - 175) < 24) zoneBadge.textContent = '논현로';
+      else zoneBadge.textContent = north ? (east ? '언주역' : '신논현역') : (east ? '역삼역' : '강남역');
     }
 
     minimap.render(bot, traffic, delivery, elapsed);

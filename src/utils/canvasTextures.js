@@ -50,45 +50,48 @@ export function createStoreSignTexture(title, subtitle, bgColor, textColor, icon
 }
 
 /**
- * Seoul Metro Gangnam Station Exit Signboard (2호선 강남역 / 신분당선)
+ * Seoul Metro Station Exit Signboard (2호선 강남역 / 역삼역 / 신분당선)
  */
-export function createSubwaySignTexture(exitNum, line) {
+export function createSubwaySignTexture(exitNum, line, stationName = '강남역', stationEn = 'Gangnam Station') {
   const c = makeCanvas(512, 160);
   const ctx = c.getContext('2d');
   const isLine2 = line === '2호선';
+  const isLine9 = line === '9호선';
+  const lineColor = isLine2 ? '#2db44c' : isLine9 ? '#c9a13b' : '#d62839';
+  const lineText = isLine2 ? '2' : isLine9 ? '9' : '신분당';
 
   // Dark charcoal header board
   ctx.fillStyle = '#1f262e';
   ctx.fillRect(0, 0, c.width, c.height);
 
   // Colored Seoul Metro top/bottom accent bar
-  ctx.fillStyle = isLine2 ? '#2db44c' : '#d62839';
+  ctx.fillStyle = lineColor;
   ctx.fillRect(0, 0, c.width, 18);
   ctx.fillRect(0, c.height - 14, c.width, 14);
 
   // Line badge circle
   ctx.beginPath();
   ctx.arc(76, 82, 36, 0, Math.PI * 2);
-  ctx.fillStyle = isLine2 ? '#2db44c' : '#d62839';
+  ctx.fillStyle = lineColor;
   ctx.fill();
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = isLine2
+  ctx.font = (isLine2 || isLine9)
     ? 'bold 42px "Pretendard", "Segoe UI", sans-serif'
     : 'bold 21px "Pretendard", "Malgun Gothic", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(isLine2 ? '2' : '신분당', 76, 84);
+  ctx.fillText(lineText, 76, 84);
 
   // Station name
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 48px "Pretendard", "Malgun Gothic", sans-serif';
-  ctx.fillText('강남역', 132, 68);
+  ctx.fillText(stationName, 132, 68);
 
   ctx.fillStyle = '#aeb9c7';
   ctx.font = '600 20px "Segoe UI", sans-serif';
-  ctx.fillText('Gangnam Station', 134, 110);
+  ctx.fillText(stationEn, 134, 110);
 
   // Yellow Exit Badge on right
   ctx.fillStyle = '#ffd23f';
@@ -318,7 +321,36 @@ export function createBusSignTexture(routeNum, color = '#2864c8') {
   ctx.fillStyle = '#ffd86b';
   ctx.textAlign = 'left';
   ctx.font = 'bold 22px "Pretendard", "Malgun Gothic", sans-serif';
-  ctx.fillText('강남역 · 테헤란로', 94, 34);
+  ctx.fillText('강남역 · 테헤란로 · 역삼역', 94, 34);
+
+  return finalizeTexture(c);
+}
+
+/**
+ * Green Korean Road Overhead/Side Direction Signboard (← 강남역 | 역삼역 →)
+ */
+export function createRoadDirectionSignTexture(leftText, rightText) {
+  const c = makeCanvas(512, 160);
+  const ctx = c.getContext('2d');
+
+  // Authentic Korean green road-sign color
+  ctx.fillStyle = '#0f6e49';
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, c.width - 20, c.height - 20);
+
+  // Center divider
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillRect(c.width / 2 - 2, 26, 4, c.height - 52);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 38px "Pretendard", "Malgun Gothic", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(leftText, c.width * 0.26, 82);
+  ctx.fillText(rightText, c.width * 0.74, 82);
 
   return finalizeTexture(c);
 }

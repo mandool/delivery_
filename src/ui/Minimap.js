@@ -1,136 +1,185 @@
-import { WORLD, STORES } from '../config/worldData.js';
+import { WORLD, STORES, LOBBY_BUILDINGS, TAXI_STANDS } from '../config/worldData.js';
 
 /**
- * Crisp real-time 2D canvas Minimap of Gangnam Station Crossroad
+ * Full 4-Station Seoul Minimap: 신논현역 — 언주역 / 강남역 — 역삼역
  */
 export class Minimap {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.size = canvas.width;
-    this.range = 48; // World meters half-span
+    this.width = canvas.width;
+    this.height = canvas.height;
+    this.minX = -52;
+    this.maxX = 224;
+    this.minZ = -204;
+    this.maxZ = 48;
   }
 
-  _toPx(val) {
-    return ((val + this.range) / (this.range * 2)) * this.size;
+  _toX(wx) {
+    return ((wx - this.minX) / (this.maxX - this.minX)) * this.width;
   }
 
-  _scale(len) {
-    return (len / (this.range * 2)) * this.size;
+  _toY(wz) {
+    return ((wz - this.minZ) / (this.maxZ - this.minZ)) * this.height;
+  }
+
+  _scaleX(len) {
+    return (len / (this.maxX - this.minX)) * this.width;
+  }
+
+  _scaleY(len) {
+    return (len / (this.maxZ - this.minZ)) * this.height;
   }
 
   render(bot, traffic, delivery, elapsed) {
     const ctx = this.ctx;
-    const S = this.size;
-    ctx.clearRect(0, 0, S, S);
+    const W = this.width;
+    const H = this.height;
+    ctx.clearRect(0, 0, W, H);
 
     // Sidewalk background
     ctx.fillStyle = 'rgba(243, 238, 228, 0.94)';
-    ctx.fillRect(0, 0, S, S);
+    ctx.fillRect(0, 0, W, H);
 
-    // Gangnam-daero (N-S) & Teheran-ro (E-W) asphalt
+    // 4 Main Roads: Gangnam-daero, Nonhyeon-ro, Teheran-ro, Bongeunsa-ro
     ctx.fillStyle = '#474f5c';
-    const nsX = this._toPx(-WORLD.NS_HALF_W);
-    const nsW = this._scale(WORLD.NS_HALF_W * 2);
-    ctx.fillRect(nsX, 0, nsW, S);
+    ctx.fillRect(this._toX(-WORLD.NS_HALF_W), 0, this._scaleX(WORLD.NS_HALF_W * 2), H);
+    ctx.fillRect(
+      this._toX(WORLD.YEOKSAM_X - WORLD.NONHYEON_HALF_W),
+      0,
+      this._scaleX(WORLD.NONHYEON_HALF_W * 2),
+      H
+    );
+    ctx.fillRect(0, this._toY(-WORLD.EW_HALF_W), W, this._scaleY(WORLD.EW_HALF_W * 2));
+    ctx.fillRect(
+      0,
+      this._toY(WORLD.BONGEUNSA_Z - WORLD.BONGEUNSA_HALF_W),
+      W,
+      this._scaleY(WORLD.BONGEUNSA_HALF_W * 2)
+    );
 
-    const ewY = this._toPx(-WORLD.EW_HALF_W);
-    const ewH = this._scale(WORLD.EW_HALF_W * 2);
-    ctx.fillRect(0, ewY, S, ewH);
+    // Subway line accent tints (like uploaded Naver map!)
+    ctx.fillStyle = 'rgba(45, 180, 76, 0.25)'; // Line 2 Teheran-ro
+    ctx.fillRect(0, this._toY(-2.5), W, this._scaleY(5));
+    ctx.fillStyle = 'rgba(201, 161, 59, 0.28)'; // Line 9 Bongeunsa-ro
+    ctx.fillRect(0, this._toY(WORLD.BONGEUNSA_Z - 2.5), W, this._scaleY(5));
+    ctx.fillStyle = 'rgba(54, 134, 240, 0.30)'; // Gangnam-daero bus lane
+    ctx.fillRect(this._toX(-4.0), 0, this._scaleX(8.0), H);
 
-    // Blue central bus lanes on Gangnam-daero
-    ctx.fillStyle = 'rgba(54, 134, 240, 0.35)';
-    ctx.fillRect(this._toPx(-4.2), 0, this._scale(8.4), S);
-
-    // Crosswalks with live green/red pedestrian signal glow!
+    // Live crosswalk signal colors (all 16!)
     const sig = traffic.getSignalState();
     for (const cw of WORLD.CROSSWALKS) {
       const isGreen = cw.axis === 'NS_WALK' ? sig.nsWalk === 'green' : sig.ewWalk === 'green';
       const blink = cw.axis === 'NS_WALK' ? sig.nsWalkBlink : sig.ewWalkBlink;
-      const blinkVisible = !blink || Math.floor(elapsed * 5) % 2 === 0;
+      const visible = !blink || Math.floor(elapsed * 5) % 2 === 0;
       ctx.fillStyle =
-        isGreen && blinkVisible
-          ? 'rgba(44, 242, 142, 0.85)'
-          : 'rgba(255, 92, 108, 0.55)';
+        isGreen && visible ? 'rgba(44, 242, 142, 0.9)' : 'rgba(255, 92, 108, 0.6)';
       ctx.fillRect(
-        this._toPx(cw.xMin),
-        this._toPx(cw.zMin),
-        this._scale(cw.xMax - cw.xMin),
-        this._scale(cw.zMax - cw.zMin)
+        this._toX(cw.xMin),
+        this._toY(cw.zMin),
+        Math.max(2, this._scaleX(cw.xMax - cw.xMin)),
+        Math.max(2, this._scaleY(cw.zMax - cw.zMin))
       );
     }
 
-    // Stores dots
+    // Indoor Building Lobbies (subtle indigo squares)
+    for (const lb of LOBBY_BUILDINGS) {
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.72)';
+      const lx = this._toX(lb.x);
+      const ly = this._toY(lb.z);
+      ctx.fillRect(lx - 3.2, ly - 3.2, 6.4, 6.4);
+    }
+
+    // Stores (green dots when pickup available)
+    const canPickup = delivery.activeOrders.length < 3;
     for (const st of STORES) {
-      const sx = this._toPx(st.pickupPos.x);
-      const sy = this._toPx(st.pickupPos.z);
-      ctx.fillStyle = '#5f748a';
+      ctx.fillStyle = canPickup ? '#19d488' : '#7b8b9e';
       ctx.beginPath();
-      ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+      ctx.arc(this._toX(st.pickupPos.x), this._toY(st.pickupPos.z), 2.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Waiting Taxi Passengers (yellow dots)
+    if (!delivery.activePassenger) {
+      for (const stand of TAXI_STANDS) {
+        if ((delivery.pickupCooldowns.get(stand.id) || 0) > 0) continue;
+        ctx.fillStyle = '#ffd43b';
+        ctx.beginPath();
+        ctx.arc(this._toX(stand.pos.x), this._toY(stand.pos.z), 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Moving vehicles
     for (const v of traffic.vehicles) {
-      if (Math.abs(v.x) > this.range || Math.abs(v.z) > this.range) continue;
-      const vx = this._toPx(v.x);
-      const vy = this._toPx(v.z);
+      if (v.x < this.minX || v.x > this.maxX || v.z < this.minZ || v.z > this.maxZ) continue;
       ctx.fillStyle = v.kind.startsWith('seoulBus')
         ? '#2e86ff'
         : v.kind.startsWith('taxi')
           ? '#ff9436'
           : '#e2e8f0';
-      const w = v.lane.axis === 'NS' ? 3.5 : 5.2;
-      const h = v.lane.axis === 'NS' ? 5.2 : 3.5;
-      ctx.fillRect(vx - w / 2, vy - h / 2, w, h);
+      ctx.fillRect(this._toX(v.x) - 1.2, this._toY(v.z) - 1.2, 2.4, 2.4);
     }
 
-    // Active Delivery Target Pulse
-    const snap = delivery.getOrderSnapshot();
-    if (snap && snap.targetPos) {
-      const tx = this._toPx(snap.targetPos.x);
-      const ty = this._toPx(snap.targetPos.z);
-      const isPickup = snap.state === 'TO_PICKUP' || snap.state === 'LOADING';
-      const color = isPickup ? '#19d488' : '#ff7b3b';
-      const pulseR = 5.5 + Math.sin(elapsed * 5) * 2.2;
-
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
+    // Active Food Drop-off Pulses (orange)
+    const pulseR = 4.2 + Math.sin(elapsed * 5.2) * 1.6;
+    for (const o of delivery.activeOrders) {
+      const tx = this._toX(o.customer.pos.x);
+      const ty = this._toY(o.customer.pos.z);
+      ctx.strokeStyle = o.timeLeft < 20 ? '#ff4252' : '#ff7b3b';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(tx, ty, pulseR, 0, Math.PI * 2);
       ctx.stroke();
-
-      ctx.fillStyle = color;
+      ctx.fillStyle = '#ff7b3b';
       ctx.beginPath();
-      ctx.arc(tx, ty, 4, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active Taxi Destination Pulse (gold)
+    if (delivery.activePassenger) {
+      const dest = delivery.activePassenger.stand.destPos;
+      const dx = this._toX(dest.x);
+      const dy = this._toY(dest.z);
+      ctx.strokeStyle = '#ffd43b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(dx, dy, pulseR + 1, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffd43b';
+      ctx.beginPath();
+      ctx.arc(dx, dy, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Robot marker with heading arrow
     const bp = bot.getPosition();
-    const rx = this._toPx(bp.x);
-    const ry = this._toPx(bp.z);
+    const rx = this._toX(bp.x);
+    const ry = this._toY(bp.z);
     ctx.save();
     ctx.translate(rx, ry);
     ctx.rotate(-bot.heading + Math.PI);
     ctx.fillStyle = '#141b24';
     ctx.beginPath();
-    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#38ff9c';
     ctx.beginPath();
-    ctx.moveTo(0, -6.5);
-    ctx.lineTo(-4.2, 4);
-    ctx.lineTo(4.2, 4);
+    ctx.moveTo(0, -5.6);
+    ctx.lineTo(-3.4, 3.4);
+    ctx.lineTo(3.4, 3.4);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Subtle labels for Gangnam roads
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.font = 'bold 9px "Pretendard", sans-serif';
+    // 4 Station labels
+    ctx.fillStyle = '#1e293b';
+    ctx.font = 'bold 9.5px "Pretendard", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('강남대로', S / 2, 11);
-    ctx.fillText('테헤란로', S - 24, S / 2 + 3);
+    ctx.fillText('신논현역', this._toX(0), this._toY(-178));
+    ctx.fillText('언주역', this._toX(WORLD.YEOKSAM_X), this._toY(-178));
+    ctx.fillText('강남역', this._toX(0), this._toY(27));
+    ctx.fillText('역삼역', this._toX(WORLD.YEOKSAM_X), this._toY(27));
   }
 }
