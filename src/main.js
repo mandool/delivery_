@@ -34,6 +34,12 @@ const offerItem = document.getElementById('offer-item');
 const offerRoute = document.getElementById('offer-route');
 const btnOfferAccept = document.getElementById('btn-offer-accept');
 const btnOfferDecline = document.getElementById('btn-offer-decline');
+const taxiOfferCard = document.getElementById('taxi-offer-card');
+const taxiOfferFare = document.getElementById('taxi-offer-fare');
+const taxiOfferTitle = document.getElementById('taxi-offer-title');
+const taxiOfferMeta = document.getElementById('taxi-offer-meta');
+const btnTaxiAccept = document.getElementById('btn-taxi-accept');
+const btnTaxiDecline = document.getElementById('btn-taxi-decline');
 
 const cwBanner = document.getElementById('crosswalk-banner');
 const cwDot = document.getElementById('cw-dot');
@@ -199,8 +205,29 @@ btnOfferDecline.addEventListener('click', () => {
   delivery.declineOffer();
 });
 
+function renderTaxiOffer(offer) {
+  if (!offer) {
+    taxiOfferCard.classList.add('hidden');
+    return;
+  }
+  taxiOfferFare.textContent = `+${offer.stand.fare} ★`;
+  taxiOfferTitle.textContent = `${offer.stand.destStation}까지 태워주세요!`;
+  taxiOfferMeta.textContent = `거리 ${offer.dist}m · 제한시간 ${offer.maxTime}초`;
+  taxiOfferCard.classList.remove('hidden');
+}
+
+btnTaxiAccept.addEventListener('click', () => {
+  sound.init();
+  delivery.acceptTaxiOffer();
+});
+
+btnTaxiDecline.addEventListener('click', () => {
+  delivery.declineTaxiOffer();
+});
+
 delivery = new DeliveryManager(scene, world, bot, traffic, sound, {
   onOfferChange: (offer) => renderIncomingOffer(offer),
+  onTaxiOfferChange: (offer) => renderTaxiOffer(offer),
   onOrdersUpdate: (snap) => updateOrderUI(snap),
   onStatusToast: (msg, tone) => showToast(msg, tone),
   onDeliveryComplete: (data) => showQuote(data),
@@ -223,7 +250,7 @@ function updateOrderUI(snap) {
     for (const o of snap.orders) {
       const isPickup = o.status === 'TO_PICKUP';
       const sec = Math.max(0, Math.ceil(o.timeLeft));
-      const chipCls = isPickup ? '' : sec <= 15 ? 'danger' : sec <= 35 ? 'warn' : '';
+      const chipCls = sec <= 15 ? 'danger' : sec <= 35 ? 'warn' : '';
       const tagHtml = isPickup
         ? `<span class="order-tag pickup">픽업</span>`
         : o.indoor
@@ -242,7 +269,7 @@ function updateOrderUI(snap) {
             <div class="order-mini-dest">→ ${destText}</div>
           </div>
         </div>
-        <span class="timer-chip ${chipCls}">${isPickup ? '대기' : `${sec}초`}</span>
+        <span class="timer-chip ${chipCls}">${sec}초</span>
       `;
       ordersList.appendChild(row);
     }
@@ -321,6 +348,7 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (code === 'KeyF') {
+    if (delivery.acceptTaxiOffer()) return;
     if (delivery.acceptOffer()) return;
   }
 

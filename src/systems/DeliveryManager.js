@@ -33,8 +33,9 @@ export class DeliveryManager {
     this.pendingOffer = null;
     this.offerTimer = 2.0; // First incoming order arrives shortly after start!
 
-    // Active taxi passenger riding ON TOP of the robot lid
+    // Active taxi passenger riding ON TOP of the robot lid + pending ride confirmation!
     this.activePassenger = null;
+    this.pendingTaxiOffer = null;
     this.pickupCooldowns = new Map();
     this.busySequence = false;
 
@@ -46,6 +47,22 @@ export class DeliveryManager {
     this.guideGroup = new THREE.Group();
     this._buildDirectionArrow();
     this.scene.add(this.guideGroup);
+
+    // 3D glowing guide path dots leading from robot straight to the active target (store/customer/taxi!)
+    this.pathDots = [];
+    this.pathDotMat = new THREE.MeshBasicMaterial({
+      color: '#34f5a7',
+      transparent: true,
+      opacity: 0.78,
+    });
+    const dotGeo = new THREE.CircleGeometry(0.32, 12);
+    dotGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(dotGeo, this.pathDotMat);
+      m.visible = false;
+      this.scene.add(m);
+      this.pathDots.push(m);
+    }
 
     // 3D yellow taxi destination ring
     this.taxiDestGroup = new THREE.Group();
@@ -97,6 +114,7 @@ export class DeliveryManager {
     this.safeStreak = 0;
     this.activeOrders = [];
     this.pendingOffer = null;
+    this.pendingTaxiOffer = null;
     this.offerTimer = 1.5;
     this.activePassenger = null;
     this.pickupCooldowns.clear();
@@ -108,6 +126,7 @@ export class DeliveryManager {
     }
     this._syncWorldBeacons();
     this.callbacks.onOfferChange?.(null);
+    this.callbacks.onTaxiOfferChange?.(null);
     this.callbacks.onPointsChange?.(this.points, this.completedCount, this.safeStreak);
     this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
   }
@@ -181,12 +200,18 @@ export class DeliveryManager {
     this.pendingOffer = null;
     this.offerTimer = 6.5;
 
+    const bp = this.bot.getPosition();
+    const distToStore = Math.hypot(offer.store.pickupPos.x - bp.x, offer.store.pickupPos.z - bp.z);
+    const pickupLimit = Math.round(Math.max(45, Math.min(100, 32 + distToStore * 0.45)));
+
     this.activeOrders.push({
       id: offer.id,
       status: 'TO_PICKUP',
       store: offer.store,
       customer: offer.customer,
       item: offer.item,
+      pickupTimeLeft: pickupLimit,
+      pickupMaxTime: pickupLimit,
       timeLeft: offer.timeLimit,
       maxTime: offer.timeLimit,
     });
@@ -196,7 +221,7 @@ export class DeliveryManager {
     this.callbacks.onOfferChange?.(null);
     this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
     this.callbacks.onStatusToast?.(
-      `주문 수락! ${offer.store.name}에서 픽업해주세요.`,
+      `주문 수락! ${offer.store.name}에서 ${pickupLimit}초 안에 픽업해주세요.`,
       'mint'
     );
     return true;
@@ -246,8 +271,8 @@ export class DeliveryManager {
           customerName: o.customer.name,
           indoor: Boolean(o.customer.indoor),
           station: o.status === 'TO_PICKUP' ? o.store.station : o.customer.station,
-          timeLeft: o.timeLeft,
-          maxTime: o.maxTime,
+          timeLeft: o.status === 'TO_PICKUP' ? o.pickupTimeLeft : o.timeLeft,
+          maxTime: o.status === 'TO_PICKUP' ? o.pickupMaxTime : o.maxTime,
           dist: Math.round(Math.hypot(target.x - bp.x, target.z - bp.z)),
         };
       }),
@@ -280,7 +305,7 @@ export class DeliveryManager {
       if (o.status === 'TO_CUSTOMER') {
         candidates.push({ type: 'customer', pos: o.customer.pos, urgency: o.timeLeft });
       } else {
-        candidates.push({ type: 'pickup', pos: o.store.pickupPos, urgency: 200 });
+        candidates.push({ type: 'pickup', pos: o.store.pickupPos, urgency: o.pickupTimeLeft });
       }
     }
     if (this.activePassenger) {
@@ -451,9 +476,42 @@ export class DeliveryManager {
     }, Math.round(380 * speedFactor));
   }
 
-  _pickupTaxiPassenger(stand) {
+  promptTaxiOffer(stand) {
+    if (this.pendingTaxiOffer || this.activePassenger) return;
     const dist = Math.hypot(stand.destPos.x - stand.pos.x, stand.destPos.z - stand.pos.z);
     const maxTime = Math.round(Math.max(75, Math.min(160, 48 + dist * 0.48)));
+    this.pendingTaxiOffer = {
+      stand,
+      dist: Math.round(dist),
+      maxTime,
+      ttl: 12.0,
+    };
+    this.sound.playRobotBeep();
+    this.callbacks.onTaxiOfferChange?.(this.pendingTaxiOffer);
+  }
+
+  acceptTaxiOffer() {
+    if (!this.pendingTaxiOffer || this.activePassenger) return false;
+    const offer = this.pendingTaxiOffer;
+    this.pendingTaxiOffer = null;
+    this.callbacks.onTaxiOfferChange?.(null);
+    this._pickupTaxiPassenger(offer.stand, offer.maxTime);
+    return true;
+  }
+
+  declineTaxiOffer() {
+    if (!this.pendingTaxiOffer) return;
+    const standId = this.pendingTaxiOffer.stand.id;
+    this.pendingTaxiOffer = null;
+    // Brief cooldown so declining doesn't immediately re-popup while standing next to them
+    this.pickupCooldowns.set(standId, 10.0);
+    this.callbacks.onTaxiOfferChange?.(null);
+    this.callbacks.onStatusToast?.('승객 탑승 요청을 거절했어요.', '');
+  }
+
+  _pickupTaxiPassenger(stand, customMaxTime = null) {
+    const dist = Math.hypot(stand.destPos.x - stand.pos.x, stand.destPos.z - stand.pos.z);
+    const maxTime = customMaxTime ?? Math.round(Math.max(75, Math.min(160, 48 + dist * 0.48)));
 
     const riderMesh = this.world.createPassengerMesh(stand.shirtColor, stand.hairColor);
     this.bot.mountPassenger(riderMesh);
@@ -519,6 +577,18 @@ export class DeliveryManager {
       }
     }
 
+    // 1b. Pending Taxi Ride Offer TTL
+    if (this.pendingTaxiOffer) {
+      this.pendingTaxiOffer.ttl -= dt;
+      const st = this.pendingTaxiOffer.stand;
+      const distAway = Math.hypot(st.pos.x - bp.x, st.pos.z - bp.z);
+      if (this.pendingTaxiOffer.ttl <= 0 || distAway > 7.5) {
+        this.pendingTaxiOffer = null;
+        this.pickupCooldowns.set(st.id, 6.0);
+        this.callbacks.onTaxiOfferChange?.(null);
+      }
+    }
+
     // 2. Update pickup cooldowns
     let beaconDirty = false;
     for (const [key, val] of this.pickupCooldowns.entries()) {
@@ -534,10 +604,17 @@ export class DeliveryManager {
     }
     if (beaconDirty) this._syncWorldBeacons();
 
-    // 3. Count down active delivery timers (only once loaded in robot bay!)
+    // 3. Count down BOTH pickup timers (going to store) AND delivery timers (loaded in bay!)
     for (let i = this.activeOrders.length - 1; i >= 0; i--) {
       const o = this.activeOrders[i];
-      if (o.status === 'TO_CUSTOMER') {
+      if (o.status === 'TO_PICKUP') {
+        o.pickupTimeLeft -= dt;
+        if (o.pickupTimeLeft <= 0) {
+          this.activeOrders.splice(i, 1);
+          this.callbacks.onStatusToast?.(`앗! ${o.store.name} 픽업 시간이 초과되어 주문이 취소됐어요 😢`, 'warn');
+          this._syncWorldBeacons();
+        }
+      } else if (o.status === 'TO_CUSTOMER') {
         o.timeLeft -= dt;
         if (o.timeLeft <= 0) {
           this.bot.removeCargo(o.id);
@@ -593,12 +670,12 @@ export class DeliveryManager {
         }
       }
 
-      // Taxi passenger pickup
-      if (!this.busySequence && !this.activePassenger) {
+      // Taxi passenger confirmation prompt (asks player whether to accept or decline!)
+      if (!this.busySequence && !this.activePassenger && !this.pendingTaxiOffer) {
         for (const stand of TAXI_STANDS) {
           if ((this.pickupCooldowns.get(stand.id) || 0) > 0) continue;
-          if (Math.hypot(stand.pos.x - bp.x, stand.pos.z - bp.z) < 2.1) {
-            this._pickupTaxiPassenger(stand);
+          if (Math.hypot(stand.pos.x - bp.x, stand.pos.z - bp.z) < 2.8) {
+            this.promptTaxiOffer(stand);
             break;
           }
         }
@@ -611,12 +688,25 @@ export class DeliveryManager {
       this.taxiDestBeacon.rotation.y = elapsed * 2.2;
     }
 
-    // 7. Update 3D direction arrow around robot
+    // 7. Update 3D direction arrow AND glowing floor breadcrumb dots toward nearest target!
     const nearest = this.getNearestTarget();
     if (nearest) {
       const dx = nearest.pos.x - bp.x;
       const dz = nearest.pos.z - bp.z;
       const dist = Math.hypot(dx, dz);
+      const colorHex =
+        nearest.type === 'taxi'
+          ? '#ffd43b'
+          : nearest.type === 'customer'
+            ? '#ff9b54'
+            : '#34f5a7';
+      const emissiveHex =
+        nearest.type === 'taxi'
+          ? '#ffaa00'
+          : nearest.type === 'customer'
+            ? '#ff7b29'
+            : '#22d98e';
+
       if (dist > 2.6) {
         this.guideGroup.visible = true;
         const angle = Math.atan2(dx, dz);
@@ -627,21 +717,33 @@ export class DeliveryManager {
           bp.z + Math.cos(angle) * orbitR
         );
         this.guideGroup.rotation.y = angle;
-        if (nearest.type === 'taxi') {
-          this.arrowMat.color.set('#ffd43b');
-          this.arrowMat.emissive.set('#ffaa00');
-        } else if (nearest.type === 'customer') {
-          this.arrowMat.color.set('#ff9b54');
-          this.arrowMat.emissive.set('#ff7b29');
-        } else {
-          this.arrowMat.color.set('#34f5a7');
-          this.arrowMat.emissive.set('#22d98e');
+        this.arrowMat.color.set(colorHex);
+        this.arrowMat.emissive.set(emissiveHex);
+
+        // Glowing moving dots leading along the ground toward the store / customer / taxi dest!
+        this.pathDotMat.color.set(colorHex);
+        const maxShowDist = Math.min(dist - 1.5, 42);
+        const step = 3.0;
+        const flowOffset = (elapsed * 4.2) % step;
+        for (let i = 0; i < this.pathDots.length; i++) {
+          const d = 2.4 + i * step + flowOffset;
+          if (d < maxShowDist) {
+            const frac = d / dist;
+            const px = bp.x + dx * frac;
+            const pz = bp.z + dz * frac;
+            this.pathDots[i].position.set(px, this.world.getGroundY(px, pz) + 0.055, pz);
+            this.pathDots[i].visible = true;
+          } else {
+            this.pathDots[i].visible = false;
+          }
         }
       } else {
         this.guideGroup.visible = false;
+        this.pathDots.forEach((m) => (m.visible = false));
       }
     } else {
       this.guideGroup.visible = false;
+      this.pathDots.forEach((m) => (m.visible = false));
     }
 
     // 8. Animate burst particles

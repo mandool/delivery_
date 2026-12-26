@@ -121,20 +121,54 @@ export class Minimap {
       ctx.fillRect(this._toX(v.x) - 1.2, this._toY(v.z) - 1.2, 2.4, 2.4);
     }
 
-    // Active Food Drop-off Pulses (orange)
+    // Active Accepted Store Pickup Pulses + Dashed Route Lines!
+    const bp = bot.getPosition();
+    const rx = this._toX(bp.x);
+    const ry = this._toY(bp.z);
     const pulseR = 4.2 + Math.sin(elapsed * 5.2) * 1.6;
+
     for (const o of delivery.activeOrders) {
-      const tx = this._toX(o.customer.pos.x);
-      const ty = this._toY(o.customer.pos.z);
-      ctx.strokeStyle = o.timeLeft < 20 ? '#ff4252' : '#ff7b3b';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(tx, ty, pulseR, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#ff7b3b';
-      ctx.beginPath();
-      ctx.arc(tx, ty, 3, 0, Math.PI * 2);
-      ctx.fill();
+      if (o.status === 'TO_PICKUP') {
+        const sx = this._toX(o.store.pickupPos.x);
+        const sy = this._toY(o.store.pickupPos.z);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(25, 212, 136, 0.72)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = o.pickupTimeLeft < 18 ? '#ff4252' : '#19d488';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(sx, sy, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const tx = this._toX(o.customer.pos.x);
+        const ty = this._toY(o.customer.pos.z);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 123, 59, 0.65)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = o.timeLeft < 20 ? '#ff4252' : '#ff7b3b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(tx, ty, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#ff7b3b';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Active Taxi Destination Pulse (gold)
@@ -154,9 +188,6 @@ export class Minimap {
     }
 
     // Robot marker with heading arrow
-    const bp = bot.getPosition();
-    const rx = this._toX(bp.x);
-    const ry = this._toY(bp.z);
     ctx.save();
     ctx.translate(rx, ry);
     ctx.rotate(-bot.heading + Math.PI);

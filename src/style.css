@@ -472,6 +472,19 @@ body {
   color: #ffffff;
 }
 
+.offer-btn.accept-taxi {
+  background: linear-gradient(135deg, #f5b92a, #e08d16);
+  color: #1f2937;
+}
+
+.offer-card.taxi-offer {
+  border-color: #ffd43b;
+}
+
+.offer-badge.taxi {
+  color: #8a5a00;
+}
+
 .offer-btn.decline {
   background: rgba(30, 41, 59, 0.08);
   color: #475569;
