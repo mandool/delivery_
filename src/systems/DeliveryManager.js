@@ -33,8 +33,8 @@ export class DeliveryManager {
     this.pendingOffer = null;
     this.offerTimer = 2.0; // First incoming order arrives shortly after start!
 
-    // Active taxi passenger riding ON TOP of the robot lid + pending ride confirmation!
-    this.activePassenger = null;
+    // Active following tourist NPC (walks behind robot instead of riding on top!)
+    this.activePassenger = null; // { stand, npc, timeLeft, maxTime }
     this.pendingTaxiOffer = null;
     this.pickupCooldowns = new Map();
     this.busySequence = false;
@@ -116,6 +116,9 @@ export class DeliveryManager {
     this.pendingOffer = null;
     this.pendingTaxiOffer = null;
     this.offerTimer = 1.5;
+    if (this.activePassenger?.npc) {
+      this.activePassenger.npc.group.parent?.remove(this.activePassenger.npc.group);
+    }
     this.activePassenger = null;
     this.pickupCooldowns.clear();
     this.busySequence = false;
@@ -513,18 +516,17 @@ export class DeliveryManager {
     const dist = Math.hypot(stand.destPos.x - stand.pos.x, stand.destPos.z - stand.pos.z);
     const maxTime = customMaxTime ?? Math.round(Math.max(75, Math.min(160, 48 + dist * 0.48)));
 
-    const riderMesh = this.world.createPassengerMesh(stand.shirtColor, stand.hairColor);
-    this.bot.mountPassenger(riderMesh);
+    const npc = this.world.createFollowingTourist(stand.shirtColor, stand.hairColor, stand.pos);
     this.world.setTaxiStandAvailable(stand.id, false);
     this.pickupCooldowns.set(stand.id, 18.0);
 
-    this.activePassenger = { stand, timeLeft: maxTime, maxTime };
+    this.activePassenger = { stand, npc, timeLeft: maxTime, maxTime };
     this.sound.playPickup();
     this.bot.triggerHappy();
     this._spawnCelebrationBurst(this.bot.getPosition(), '#ffd43b');
     this._syncWorldBeacons();
     this.callbacks.onStatusToast?.(
-      `🚕 승객 탑승! ${stand.destStation}까지 모셔다 드려요 (${maxTime}초)`,
+      `${stand.flag} ${stand.name} 안내 시작! 천천히 따라오세요 → ${stand.destStation}`,
       'amber'
     );
     this.callbacks.onOrdersUpdate?.(this.getHudSnapshot());
@@ -540,17 +542,19 @@ export class DeliveryManager {
     this.passengersDelivered++;
     this.safeStreak++;
 
-    this.bot.dismountPassenger();
+    if (p.npc) {
+      p.npc.group.parent?.remove(p.npc.group);
+    }
     this._spawnCelebrationBurst(this.bot.getPosition(), '#ffd43b');
     this.sound.playDeliverComplete();
     this.bot.triggerHappy();
 
     this.callbacks.onDeliveryComplete?.({
-      customerName: `🚕 ${p.stand.destStation} 택시 승객`,
-      quote: `${p.stand.destStation}까지 로봇 택시 정말 편하고 귀여웠어요! 또 탈게요 💛`,
+      customerName: `${p.stand.flag} ${p.stand.name} · 안내 완료`,
+      quote: `${p.stand.thanks}\n(${p.stand.thanksKo})`,
       earned,
       safeBonus: timeBonus,
-      bonusLabel: '빠른 도착',
+      bonusLabel: '친절 안내 보너스',
     });
     this.callbacks.onPointsChange?.(this.points, this.completedCount, this.safeStreak);
 
@@ -625,13 +629,40 @@ export class DeliveryManager {
       }
     }
 
-    // 4. Count down taxi passenger timer
+    // 4. Update following Japanese tourist NPC walking smoothly behind robot + timer
     if (this.activePassenger) {
-      this.activePassenger.timeLeft -= dt;
-      if (this.activePassenger.timeLeft <= 0) {
-        this.bot.dismountPassenger();
+      const p = this.activePassenger;
+      p.timeLeft -= dt;
+      if (p.npc) {
+        const tg = p.npc.group;
+        const dx = bp.x - tg.position.x;
+        const dz = bp.z - tg.position.z;
+        const dist = Math.hypot(dx, dz);
+        const keepDist = 2.35;
+        if (dist > keepDist) {
+          const followSpd = Math.min(16.0, Math.max(4.5, (dist - keepDist) * 4.5));
+          const step = Math.min(dist - keepDist, followSpd * dt);
+          tg.position.x += (dx / dist) * step;
+          tg.position.z += (dz / dist) * step;
+          tg.rotation.y = Math.atan2(dx, dz);
+          const swing = Math.sin(elapsed * 9.5) * 0.55;
+          p.npc.legL.rotation.x = swing;
+          p.npc.legR.rotation.x = -swing;
+          p.npc.armLPivot.rotation.x = -swing * 0.7;
+          p.npc.armRPivot.rotation.x = swing * 0.7;
+        } else {
+          p.npc.legL.rotation.x *= 0.8;
+          p.npc.legR.rotation.x *= 0.8;
+          p.npc.armLPivot.rotation.x *= 0.8;
+          p.npc.armRPivot.rotation.x *= 0.8;
+        }
+        tg.position.y = this.world.getGroundY(tg.position.x, tg.position.z);
+      }
+
+      if (p.timeLeft <= 0) {
+        if (p.npc) p.npc.group.parent?.remove(p.npc.group);
         this.callbacks.onStatusToast?.(
-          `승객이 ${this.activePassenger.stand.destStation} 앞에서 먼저 내렸어요!`,
+          `${p.stand.name}님 안내 시간이 지나 다음 기회에 만나기로 했어요!`,
           'warn'
         );
         this.activePassenger = null;

@@ -1016,59 +1016,123 @@ kbd {
   cursor: not-allowed;
 }
 
-/* Mobile Touch Controls (hidden on desktop mouse devices) */
+/* Mobile Analog Virtual Joystick Controls */
 .touch-pad {
   display: none;
   position: absolute;
   bottom: 18px;
-  left: 16px;
-  right: 16px;
+  left: 20px;
+  right: 20px;
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
 }
 
-.dpad {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+.joystick-zone {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: rgba(255, 253, 248, 0.36);
+  border: 2.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
+  touch-action: none;
 }
 
-.dpad-mid {
-  display: flex;
-  gap: 48px;
-}
-
-.dpad button,
-.touch-actions button {
-  width: 50px;
-  height: 50px;
-  border-radius: 16px;
-  border: 1.5px solid rgba(255, 255, 255, 0.8);
-  background: rgba(255, 253, 248, 0.82);
-  font-size: 16px;
-  font-weight: 800;
-  color: var(--ink);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #21cf8a, #149e84);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .touch-actions {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   pointer-events: auto;
 }
 
 .touch-actions button {
-  width: 64px;
-  font-size: 12.5px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 253, 248, 0.84);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  touch-action: none;
 }
 
-@media (max-width: 900px) {
-  .order-card { width: 250px; padding: 11px 12px; }
-  .top-center-stack { top: auto; bottom: 88px; width: calc(100% - 32px); }
-  .minimap-wrap { display: none; }
+/* Mobile Portrait Rotation Lock Overlay */
+.rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(12px);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  color: #ffffff;
+}
+
+.rotate-card {
+  max-width: 300px;
+}
+
+.rotate-icon {
+  font-size: 56px;
+  margin-bottom: 14px;
+}
+
+.rotate-card h2 {
+  font-size: 22px;
+  font-weight: 900;
+  margin-bottom: 8px;
+}
+
+.rotate-card p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #cbd5e1;
+}
+
+/* Show virtual joystick on touch devices or compact landscape viewports */
+@media (pointer: coarse), (max-width: 960px) {
   .bottom-controls { display: none; }
   .touch-pad { display: flex; }
+}
+
+@media (max-width: 960px) and (orientation: landscape) {
+  .top-left-col { width: 224px; top: 10px; left: 10px; gap: 6px; }
+  .top-right-col { top: 10px; right: 10px; gap: 5px; }
+  .minimap-wrap { display: none; }
+  .mood-switcher { padding: 3px; }
+  .mood-btn { font-size: 11px; padding: 4px 7px; }
+  .icon-btn { font-size: 11px; padding: 5px 8px; }
+  .stats-bar { padding: 6px 10px; gap: 8px; }
+  .top-center-stack { width: 260px; top: 10px; }
+  .offer-card { padding: 10px 12px; }
+  .quote-card { bottom: 16px; max-width: 320px; padding: 10px 14px; }
+}
+
+/* Force Landscape Mode on mobile portrait screens */
+@media (max-width: 900px) and (orientation: portrait) {
+  .rotate-overlay {
+    display: flex;
+  }
 }

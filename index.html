@@ -32,7 +32,7 @@
         <div class="feature-pills">
           <span>🚇 4개 역 & 16개 횡단보도</span>
           <span>📦 음식 최대 3개 + 타이머</span>
-          <span>🚕 승객 탑승 택시 모드</span>
+          <span>🇯🇵 일본인 관광객 길 안내</span>
           <span>⚡ 에너지 10칸 & 안전운행</span>
         </div>
 
@@ -56,7 +56,7 @@
         <div class="panel order-card">
           <div class="order-top">
             <span class="status-badge mint">적재함 <strong id="cargo-count">0/3</strong></span>
-            <span class="dist-pill">매장 초록원 · 택시 노란원</span>
+            <span class="dist-pill">매장 초록원 · 관광객 노란원</span>
           </div>
           <div id="orders-list" class="orders-list">
             <div class="order-empty">가까운 초록색 매장 존에서 음식을 최대 3개까지 실어보세요!</div>
@@ -65,7 +65,7 @@
 
         <div id="taxi-card" class="panel taxi-card hidden">
           <div class="taxi-row">
-            <span class="taxi-badge">🚕 탑승 중</span>
+            <span class="taxi-badge">🇯🇵 길 안내 중</span>
             <span id="taxi-timer" class="timer-chip">90초</span>
           </div>
           <div id="taxi-dest" class="taxi-dest">목적지: 역삼역 (150m)</div>
@@ -101,21 +101,21 @@
           </div>
         </div>
 
-        <!-- Incoming Taxi Passenger Request Popup (Accept / Decline) -->
+        <!-- Incoming Japanese Tourist Guide Request Popup (Accept / Decline) -->
         <div id="taxi-offer-card" class="offer-card taxi-offer hidden">
           <div class="offer-top">
-            <span class="offer-badge taxi">🚕 승객 탑승 요청!</span>
+            <span class="offer-badge taxi">🇯🇵 관광객 길 안내 요청!</span>
             <span id="taxi-offer-fare" class="offer-reward">+260 ★</span>
           </div>
           <div class="offer-body">
-            <span class="offer-emoji">🙋</span>
+            <span class="offer-emoji">🇯🇵</span>
             <div class="offer-info">
-              <div id="taxi-offer-title" class="offer-title">역삼역까지 태워주세요!</div>
+              <div id="taxi-offer-title" class="offer-title">역삼역까지 안내해주세요!</div>
               <div id="taxi-offer-meta" class="offer-route">거리 175m · 제한시간 130초</div>
             </div>
           </div>
           <div class="offer-actions">
-            <button id="btn-taxi-accept" class="offer-btn accept-taxi">태우기 (F)</button>
+            <button id="btn-taxi-accept" class="offer-btn accept-taxi">안내하기 (F)</button>
             <button id="btn-taxi-decline" class="offer-btn decline">거절</button>
           </div>
         </div>
@@ -162,7 +162,7 @@
           <canvas id="minimap-canvas" width="212" height="192"></canvas>
           <div class="minimap-legend">
             <span><i class="dot mint"></i>매장</span>
-            <span><i class="dot yellow"></i>택시</span>
+            <span><i class="dot yellow"></i>관광객</span>
             <span><i class="dot amber"></i>손님</span>
           </div>
         </div>
@@ -188,20 +188,24 @@
         </div>
       </div>
 
-      <!-- Touch Controls for Mobile / Tablet -->
+      <!-- Mobile Landscape Virtual Joystick Controls -->
       <div id="touch-pad" class="touch-pad">
-        <div class="dpad">
-          <button data-dir="up">▲</button>
-          <div class="dpad-mid">
-            <button data-dir="left">◀</button>
-            <button data-dir="right">▶</button>
-          </div>
-          <button data-dir="down">▼</button>
+        <div id="joystick-zone" class="joystick-zone" aria-label="가상 조이스틱">
+          <div id="joystick-knob" class="joystick-knob"></div>
         </div>
         <div class="touch-actions">
           <button id="touch-boost">부스트</button>
           <button id="touch-beep">삐빅</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Mobile Portrait Rotation Lock Overlay (Landscape only!) -->
+    <div id="rotate-overlay" class="rotate-overlay">
+      <div class="rotate-card">
+        <div class="rotate-icon">📱↻</div>
+        <h2>가로 화면으로 돌려주세요!</h2>
+        <p>강남 딜리버리 봇은 모바일에서<br /><strong>가로 모드</strong> 전용으로 플레이할 수 있어요.</p>
       </div>
     </div>
 
@@ -213,7 +217,7 @@
         <p class="modal-sub">자동차와 10번 부딪혀 배터리가 모두 소진되었어요!</p>
         <div class="gameover-stats">
           <div><strong id="go-delivered">0</strong><span>배달 완료</span></div>
-          <div><strong id="go-passengers">0</strong><span>택시 승객</span></div>
+          <div><strong id="go-passengers">0</strong><span>관광객 안내</span></div>
           <div><strong id="go-points">0 ★</strong><span>획득 포인트</span></div>
         </div>
         <button id="restart-btn" class="primary-btn">다시 시작하기</button>

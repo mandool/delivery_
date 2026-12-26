@@ -507,17 +507,19 @@ export const CUSTOMERS = [
   { id: 'c_lobby_ej', name: '다혜 (언주 차메디컬 로비)', station: '언주역', indoor: true, lobbyName: '언주 차메디컬 로비', pos: { x: 132.0, z: -129.4 }, facing: Math.PI, shirtColor: '#a6c478', hairColor: '#2c221d', thanks: ['병원 로비 안까지 안전하게 와줘서 고마워요 🌿', '환자분들이랑 같이 보고 미소 지었어요!'] },
 ];
 
-// 8 Taxi Passenger Stands (People ride on TOP of your delivery bot like a cute taxi!)
-export const TAXI_STANDS = [
-  { id: 'taxi_gn_1', name: '강남역 11번 출구 승객', pos: { x: 16.5, z: -19.5 }, destStation: '역삼역', destPos: { x: 158.5, z: -18.5 }, fare: 260, shirtColor: '#ffd166', hairColor: '#2a2220' },
-  { id: 'taxi_gn_2', name: '강남역 10번 출구 승객', pos: { x: -16.5, z: -19.5 }, destStation: '신논현역', destPos: { x: -16.5, z: -139.0 }, fare: 250, shirtColor: '#72efdd', hairColor: '#22242d' },
-  { id: 'taxi_ys_1', name: '역삼역 4번 출구 승객', pos: { x: 159.5, z: -19.0 }, destStation: '강남역', destPos: { x: 18.5, z: -19.0 }, fare: 260, shirtColor: '#ff9b85', hairColor: '#3a2920' },
-  { id: 'taxi_ys_2', name: '역삼역 6번 출구 승객', pos: { x: 191.5, z: -19.5 }, destStation: '언주역', destPos: { x: 191.5, z: -139.0 }, fare: 255, shirtColor: '#a0c4ff', hairColor: '#1f2128' },
-  { id: 'taxi_sn_1', name: '신논현역 4번 출구 승객', pos: { x: 16.5, z: -171.0 }, destStation: '언주역', destPos: { x: 159.5, z: -171.0 }, fare: 270, shirtColor: '#caffbf', hairColor: '#352620' },
-  { id: 'taxi_sn_2', name: '신논현역 6번 출구 승객', pos: { x: 16.5, z: -139.0 }, destStation: '강남역', destPos: { x: 16.5, z: -19.0 }, fare: 250, shirtColor: '#bdb2ff', hairColor: '#24222b' },
-  { id: 'taxi_ej_1', name: '언주역 7번 출구 승객', pos: { x: 159.5, z: -139.0 }, destStation: '역삼역', destPos: { x: 159.5, z: -19.0 }, fare: 255, shirtColor: '#ffc6ff', hairColor: '#30221e' },
-  { id: 'taxi_ej_2', name: '언주역 1번 출구 승객', pos: { x: 159.5, z: -171.0 }, destStation: '신논현역', destPos: { x: 16.5, z: -171.0 }, fare: 270, shirtColor: '#9bf6ff', hairColor: '#22242a' },
+// 8 Foreign Tourist Guide Stands (Test: Japanese tourists who FOLLOW behind your robot!)
+export const TOURIST_STANDS = [
+  { id: 'tour_gn_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (유키)', greeting: 'すみません、駅三駅まで案内してもらえますか？', pos: { x: 16.5, z: -19.5 }, destStation: '역삼역', destPos: { x: 158.5, z: -18.5 }, fare: 260, shirtColor: '#f5a9b8', hairColor: '#2a2220', thanks: 'ありがとうございます！本当に親切なロボットですね！✨', thanksKo: '감사합니다! 정말 친절한 로봇이네요!' },
+  { id: 'tour_gn_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (켄타)', greeting: '新論峴駅までついて行ってもいいですか？', pos: { x: -16.5, z: -19.5 }, destStation: '신논현역', destPos: { x: -16.5, z: -139.0 }, fare: 250, shirtColor: '#7ec8e3', hairColor: '#22242d', thanks: '助かりました！韓国旅行が楽しくなりました！', thanksKo: '덕분에 찾았어요! 한국 여행이 즐거워졌어요!' },
+  { id: 'tour_ys_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (사쿠라)', greeting: '江南駅まで道を教えていただけますか？', pos: { x: 159.5, z: -19.0 }, destStation: '강남역', destPos: { x: 18.5, z: -19.0 }, fare: 260, shirtColor: '#ffd166', hairColor: '#3a2920', thanks: 'すごいです！かわいい案内ロボットありがとう！💛', thanksKo: '대단해요! 귀여운 안내 로봇 고마워요!' },
+  { id: 'tour_ys_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하루)', greeting: '彦州駅の方へ行きたいのですが、案内できますか？', pos: { x: 191.5, z: -19.5 }, destStation: '언주역', destPos: { x: 191.5, z: -139.0 }, fare: 255, shirtColor: '#a0c4ff', hairColor: '#1f2128', thanks: '道に迷わず着けました！ありがとうございます！', thanksKo: '길 안 잃고 도착했어요! 감사합니다!' },
+  { id: 'tour_sn_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (미유)', greeting: '彦州駅まで一緒に行ってもらえますか？', pos: { x: 16.5, z: -171.0 }, destStation: '언주역', destPos: { x: 159.5, z: -171.0 }, fare: 270, shirtColor: '#caffbf', hairColor: '#352620', thanks: 'とても優しいですね！写真を撮りたくなりました！', thanksKo: '너무 친절해요! 사진 찍고 싶어졌어요!' },
+  { id: 'tour_sn_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (렌)', greeting: '江南駅まで先導してもらえると助かります！', pos: { x: 16.5, z: -139.0 }, destStation: '강남역', destPos: { x: 16.5, z: -19.0 }, fare: 250, shirtColor: '#bdb2ff', hairColor: '#24222b', thanks: 'カンナム駅に着きました！サンキューです！', thanksKo: '강남역에 도착했어요! 고마워요!' },
+  { id: 'tour_ej_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하나)', greeting: '駅三駅まで案内をお願いできますか？', pos: { x: 159.5, z: -139.0 }, destStation: '역삼역', destPos: { x: 159.5, z: -19.0 }, fare: 255, shirtColor: '#ffc6ff', hairColor: '#30221e', thanks: 'ありがとうございます！また会いたいですね！🌸', thanksKo: '감사합니다! 또 만나고 싶네요!' },
+  { id: 'tour_ej_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (소라)', greeting: '新論峴駅までついて行ってもよろしいですか？', pos: { x: 159.5, z: -171.0 }, destStation: '신논현역', destPos: { x: 16.5, z: -171.0 }, fare: 270, shirtColor: '#9bf6ff', hairColor: '#22242a', thanks: '最高のガイドロボットでした！カムサハムニダ！', thanksKo: '최고의 가이드 로봇이었어요! 감사합니다!' },
 ];
+// Backward alias for any legacy references
+export const TAXI_STANDS = TOURIST_STANDS;
 
 // 16 Subway Exits across all 4 stations (real Seoul Metro line colors!)
 export const SUBWAY_EXITS = [

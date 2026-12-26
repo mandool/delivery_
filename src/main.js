@@ -211,8 +211,8 @@ function renderTaxiOffer(offer) {
     return;
   }
   taxiOfferFare.textContent = `+${offer.stand.fare} ★`;
-  taxiOfferTitle.textContent = `${offer.stand.destStation}까지 태워주세요!`;
-  taxiOfferMeta.textContent = `거리 ${offer.dist}m · 제한시간 ${offer.maxTime}초`;
+  taxiOfferTitle.textContent = `${offer.stand.greeting || `${offer.stand.destStation}까지 안내해주세요!`}`;
+  taxiOfferMeta.textContent = `→ ${offer.stand.destStation} (${offer.dist}m) · 제한시간 ${offer.maxTime}초`;
   taxiOfferCard.classList.remove('hidden');
 }
 
@@ -437,14 +437,55 @@ btnSound.addEventListener('click', () => {
   btnSound.textContent = muted ? '🔇' : '🔊';
 });
 
-// Touch Controls
-document.querySelectorAll('.dpad button').forEach((b) => {
-  const dir = b.dataset.dir;
-  const set = (v) => { touchDirs[dir] = v; };
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
-  b.addEventListener('pointerup', () => set(false));
-  b.addEventListener('pointerleave', () => set(false));
-  b.addEventListener('pointercancel', () => set(false));
+// Smooth Analog Virtual Joystick Controls
+const joystickZone = document.getElementById('joystick-zone');
+const joystickKnob = document.getElementById('joystick-knob');
+const joystickVec = { x: 0, y: 0, activeId: null };
+
+function updateJoystickFromPointer(clientX, clientY) {
+  const rect = joystickZone.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const maxR = rect.width * 0.36;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) {
+    dx = (dx / dist) * maxR;
+    dy = (dy / dist) * maxR;
+  }
+  joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  joystickVec.x = dx / maxR;
+  joystickVec.y = dy / maxR;
+}
+
+function resetJoystick() {
+  joystickVec.x = 0;
+  joystickVec.y = 0;
+  joystickVec.activeId = null;
+  joystickKnob.style.transform = 'translate(-50%, -50%)';
+}
+
+joystickZone.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  joystickVec.activeId = e.pointerId;
+  joystickZone.setPointerCapture?.(e.pointerId);
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+joystickZone.addEventListener('pointermove', (e) => {
+  if (joystickVec.activeId !== e.pointerId) return;
+  e.preventDefault();
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+joystickZone.addEventListener('pointerup', (e) => {
+  if (joystickVec.activeId !== e.pointerId) return;
+  resetJoystick();
+});
+
+joystickZone.addEventListener('pointercancel', () => {
+  resetJoystick();
 });
 
 const touchBoost = document.getElementById('touch-boost');
@@ -469,11 +510,15 @@ function startGame() {
   gameStarted = true;
   sound.init();
   sound.playRobotBeep();
+  // Request landscape orientation on supported mobile browsers
+  if (screen.orientation && typeof screen.orientation.lock === 'function') {
+    screen.orientation.lock('landscape').catch(() => {});
+  }
   titleOverlay.classList.add('hidden');
   hud.classList.remove('hidden');
   renderEnergyUI();
   updateOrderUI(delivery.getHudSnapshot());
-  showToast('강남·역삼·신논현·언주 배달 시작! 매장 초록원 & 택시 노란원으로 이동해요 🚕', 'mint');
+  showToast('강남·역삼·신논현·언주 시작! 주문 수락(F) & 일본인 관광객 길 안내 🇯🇵', 'mint');
 }
 
 startBtn.addEventListener('click', startGame);
@@ -517,10 +562,16 @@ function animate() {
   if (gameStarted && upgradeModal.classList.contains('hidden')) {
     let f = 0;
     let r = 0;
-    if (keys.has('KeyW') || keys.has('ArrowUp') || touchDirs.up) f += 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown') || touchDirs.down) f -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight') || touchDirs.right) r += 1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft') || touchDirs.left) r -= 1;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) r += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) r -= 1;
+
+    // Add smooth analog virtual joystick input (mobile)
+    if (Math.abs(joystickVec.x) > 0.06 || Math.abs(joystickVec.y) > 0.06) {
+      r += joystickVec.x;
+      f -= joystickVec.y;
+    }
 
     // Optional Q / R keyboard yaw orbit
     if (keys.has('KeyQ')) camState.yaw += 1.5 * dt;

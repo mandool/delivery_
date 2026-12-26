@@ -1256,17 +1256,29 @@ export class GangnamWorld {
   }
 
   /**
-   * Creates a cute 3D miniature passenger to ride on TOP of deliverybot2's lid!
+   * Creates a cute 3D walking Japanese tourist NPC (with camera backpack accent!) who FOLLOWS behind the robot
+   */
+  createFollowingTourist(shirtColor, hairColor, startPos) {
+    const p = this._createStylizedPerson(shirtColor, hairColor);
+    // Add a cute tourist backpack on their back (-Z)
+    const bag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.42, 0.2),
+      new THREE.MeshStandardMaterial({ color: '#e85d75', roughness: 0.7 })
+    );
+    bag.position.set(0, 0.94, -0.26);
+    bag.castShadow = true;
+    p.group.add(bag);
+
+    p.group.position.set(startPos.x, WORLD.SIDEWALK_Y, startPos.z);
+    this.root.add(p.group);
+    return p;
+  }
+
+  /**
+   * Legacy helper kept for compatibility (returns walking tourist group)
    */
   createPassengerMesh(shirtColor, hairColor) {
-    const p = this._createStylizedPerson(shirtColor, hairColor);
-    // Cute seated/standing riding pose
-    p.legL.rotation.x = -1.2;
-    p.legR.rotation.x = -1.2;
-    p.armLPivot.rotation.z = 1.1;
-    p.armRPivot.rotation.z = -1.1;
-    p.group.scale.setScalar(0.72);
-    return p.group;
+    return this._createStylizedPerson(shirtColor, hairColor).group;
   }
 
   setTaxiStandAvailable(standId, available) {
