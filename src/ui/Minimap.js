@@ -1,4 +1,4 @@
-import { WORLD, STORES, LOBBY_BUILDINGS, TAXI_STANDS } from '../config/worldData.js';
+import { WORLD, STORES, LOBBY_BUILDINGS } from '../config/worldData.js';
 
 /**
  * Full 4-Station Seoul Minimap: 신논현역 — 언주역 / 강남역 — 역삼역
@@ -58,6 +58,21 @@ export class Minimap {
       this._scaleY(WORLD.BONGEUNSA_HALF_W * 2)
     );
 
+    // Inner Central Alleyways (강남 먹자골목 Z=-77.5 & 역삼 사잇길 X=88)
+    ctx.fillStyle = '#575f6e';
+    ctx.fillRect(
+      this._toX(WORLD.INNER_NS_X - WORLD.INNER_HALF_W),
+      this._toY(WORLD.BONGEUNSA_Z + WORLD.BONGEUNSA_HALF_W),
+      this._scaleX(WORLD.INNER_HALF_W * 2),
+      this._scaleY(-WORLD.EW_HALF_W - (WORLD.BONGEUNSA_Z + WORLD.BONGEUNSA_HALF_W))
+    );
+    ctx.fillRect(
+      this._toX(WORLD.NS_HALF_W),
+      this._toY(WORLD.INNER_EW_Z - WORLD.INNER_HALF_W),
+      this._scaleX(WORLD.YEOKSAM_X - WORLD.NONHYEON_HALF_W - WORLD.NS_HALF_W),
+      this._scaleY(WORLD.INNER_HALF_W * 2)
+    );
+
     // Subway line accent tints (like uploaded Naver map!)
     ctx.fillStyle = 'rgba(45, 180, 76, 0.25)'; // Line 2 Teheran-ro
     ctx.fillRect(0, this._toY(-2.5), W, this._scaleY(5));
@@ -90,24 +105,30 @@ export class Minimap {
       ctx.fillRect(lx - 3.2, ly - 3.2, 6.4, 6.4);
     }
 
-    // Stores (green dots when pickup available)
-    const canPickup = delivery.activeOrders.length < 3;
+    // Stores & Parcel Hubs as crisp icons (🍽️ food / 📦 parcel)
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     for (const st of STORES) {
-      ctx.fillStyle = canPickup ? '#19d488' : '#7b8b9e';
-      ctx.beginPath();
-      ctx.arc(this._toX(st.pickupPos.x), this._toY(st.pickupPos.z), 2.5, 0, Math.PI * 2);
-      ctx.fill();
+      const icon = st.cargoType === 'parcel' ? '📦' : '🍽️';
+      ctx.fillText(icon, this._toX(st.pickupPos.x), this._toY(st.pickupPos.z));
     }
 
-    // Waiting Taxi Passengers (yellow dots)
+    // Waiting Random Street Tourists (🇯🇵)
     if (!delivery.activePassenger) {
-      for (const stand of TAXI_STANDS) {
+      const stands = delivery.world.getActiveTouristStands();
+      for (const stand of stands) {
         if ((delivery.pickupCooldowns.get(stand.id) || 0) > 0) continue;
-        ctx.fillStyle = '#ffd43b';
-        ctx.beginPath();
-        ctx.arc(this._toX(stand.pos.x), this._toY(stand.pos.z), 2.7, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillText('🇯🇵', this._toX(stand.pos.x), this._toY(stand.pos.z));
       }
+    }
+
+    // Police Station (🚓) & Robot A/S Center (🔧)
+    if (delivery.world.policeDropPos) {
+      ctx.fillText('🚓', this._toX(delivery.world.policeDropPos.x), this._toY(delivery.world.policeDropPos.z));
+    }
+    if (delivery.world.asPadPos) {
+      ctx.fillText('🔧', this._toX(delivery.world.asPadPos.x), this._toY(delivery.world.asPadPos.z));
     }
 
     // Moving vehicles
@@ -185,6 +206,25 @@ export class Minimap {
       ctx.beginPath();
       ctx.arc(dx, dy, 3.2, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Active Events: Extinguishers (🧯), Thief (🦹), Building Fire (🔥)
+    if (delivery.eventManager) {
+      const em = delivery.eventManager;
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const ex of em.extinguishers) {
+        ctx.fillText('🧯', this._toX(ex.pos.x), this._toY(ex.pos.z));
+      }
+      if (em.activeThief) {
+        const tp = em.activeThief.npc.group.position;
+        ctx.fillText('🦹', this._toX(tp.x), this._toY(tp.z));
+      }
+      if (em.activeFire) {
+        const fp = em.activeFire.store.buildingPos;
+        ctx.fillText('🔥', this._toX(fp.x), this._toY(fp.z));
+      }
     }
 
     // Robot marker with heading arrow

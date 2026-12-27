@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { STORES, CUSTOMERS, TAXI_STANDS, UPGRADES, WORLD } from '../config/worldData.js';
+import { STORES, CUSTOMERS, UPGRADES, WORLD } from '../config/worldData.js';
 
 export const MAX_CARGO = 3;
 
@@ -124,9 +124,7 @@ export class DeliveryManager {
     this.busySequence = false;
     this.taxiDestGroup.visible = false;
 
-    for (const stand of TAXI_STANDS) {
-      this.world.setTaxiStandAvailable(stand.id, true);
-    }
+    this.world.resetTourists();
     this._syncWorldBeacons();
     this.callbacks.onOfferChange?.(null);
     this.callbacks.onTaxiOfferChange?.(null);
@@ -517,7 +515,7 @@ export class DeliveryManager {
     const maxTime = customMaxTime ?? Math.round(Math.max(75, Math.min(160, 48 + dist * 0.48)));
 
     const npc = this.world.createFollowingTourist(stand.shirtColor, stand.hairColor, stand.pos);
-    this.world.setTaxiStandAvailable(stand.id, false);
+    this.world.consumeTouristStand(stand.id);
     this.pickupCooldowns.set(stand.id, 18.0);
 
     this.activePassenger = { stand, npc, timeLeft: maxTime, maxTime };
@@ -545,6 +543,8 @@ export class DeliveryManager {
     if (p.npc) {
       p.npc.group.parent?.remove(p.npc.group);
     }
+    // Leave a happily waving arrived tourist at the 맛집 / street spot!
+    this.world.spawnArrivedTouristCelebration?.(p.stand, p.stand.destPos);
     this._spawnCelebrationBurst(this.bot.getPosition(), '#ffd43b');
     this.sound.playDeliverComplete();
     this.bot.triggerHappy();
@@ -599,8 +599,6 @@ export class DeliveryManager {
       const next = val - dt;
       if (next <= 0) {
         this.pickupCooldowns.delete(key);
-        const stand = TAXI_STANDS.find((s) => s.id === key);
-        if (stand) this.world.setTaxiStandAvailable(stand.id, true);
         beaconDirty = true;
       } else {
         this.pickupCooldowns.set(key, next);
@@ -701,9 +699,10 @@ export class DeliveryManager {
         }
       }
 
-      // Taxi passenger confirmation prompt (asks player whether to accept or decline!)
+      // Dynamic random tourist confirmation prompt (asks player whether to guide them to 맛집 or random street!)
       if (!this.busySequence && !this.activePassenger && !this.pendingTaxiOffer) {
-        for (const stand of TAXI_STANDS) {
+        const stands = this.world.getActiveTouristStands();
+        for (const stand of stands) {
           if ((this.pickupCooldowns.get(stand.id) || 0) > 0) continue;
           if (Math.hypot(stand.pos.x - bp.x, stand.pos.z - bp.z) < 2.8) {
             this.promptTaxiOffer(stand);

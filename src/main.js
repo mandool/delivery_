@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import './style.css';
 import { UPGRADES } from './config/worldData.js';
 import { GangnamWorld } from './world/GangnamWorld.js';
 import { TrafficSystem } from './systems/TrafficSystem.js';
 import { DeliveryBot } from './entities/DeliveryBot.js';
 import { DeliveryManager } from './systems/DeliveryManager.js';
+import { EventManager } from './systems/EventManager.js';
 import { SoundManager } from './systems/SoundManager.js';
 import { Minimap } from './ui/Minimap.js';
 
@@ -50,6 +52,8 @@ const toastBox = document.getElementById('toast-box');
 const statPoints = document.getElementById('stat-points');
 const statDelivered = document.getElementById('stat-delivered');
 const statStreak = document.getElementById('stat-streak');
+const statExtinguisher = document.getElementById('stat-extinguisher');
+const statExtText = document.getElementById('stat-ext-text');
 
 const quoteCard = document.getElementById('quote-card');
 const quoteCustomer = document.getElementById('quote-customer');
@@ -57,6 +61,7 @@ const quoteReward = document.getElementById('quote-reward');
 const quoteText = document.getElementById('quote-text');
 
 const btnLid = document.getElementById('btn-lid');
+const btnUnderground = document.getElementById('btn-underground');
 const btnUpgrade = document.getElementById('btn-upgrade');
 const btnSound = document.getElementById('btn-sound');
 const upgradeModal = document.getElementById('upgrade-modal');
@@ -72,10 +77,16 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.12;
 container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+
+// Realistic PBR Image-Based Lighting (IBL) for glossy car clearcoat, glass canopies & metal mullions
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+pmremGenerator.dispose();
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 300);
 
@@ -129,6 +140,7 @@ function restartGame() {
   gameOverOverlay.classList.add('hidden');
   bot.reset();
   delivery.reset();
+  eventManager.reset();
   renderEnergyUI();
   updateOrderUI(delivery.getHudSnapshot());
   showToast('다시 출발! 에너지 10/10 완전 충전 완료 ⚡', 'mint');
@@ -238,6 +250,34 @@ delivery = new DeliveryManager(scene, world, bot, traffic, sound, {
     renderUpgrades();
   },
 });
+
+const eventManager = new EventManager(scene, world, bot, delivery, sound, {
+  onStatusToast: (msg, tone) => showToast(msg, tone),
+  onPointsChange: (pts, count, streak) => {
+    statPoints.textContent = String(pts);
+    statDelivered.textContent = String(count);
+    statStreak.textContent = String(streak);
+    renderUpgrades();
+  },
+  onStateChange: (st) => {
+    if (statExtinguisher && statExtText) {
+      statExtinguisher.style.opacity = st.hasExtinguisher ? '1' : '0.45';
+      statExtText.textContent = st.hasExtinguisher ? '보유' : '없음';
+    }
+  },
+  onThiefHit: () => {
+    renderEnergyUI();
+    if (bot.energy <= 0) {
+      triggerGameOver();
+    } else {
+      showToast(`🦹 도둑의 반격! 에너지가 깎였어요 (${bot.energy}/${bot.maxEnergy})`, 'warn');
+    }
+  },
+  onEnergyChange: () => {
+    renderEnergyUI();
+  },
+});
+delivery.eventManager = eventManager;
 
 function updateOrderUI(snap) {
   if (!snap) return;
@@ -352,17 +392,39 @@ window.addEventListener('keydown', (e) => {
     if (delivery.acceptOffer()) return;
   }
 
+  if (code === 'Enter') {
+    if (world.inUnderground) {
+      if (Math.abs(bot.getPosition().x) > 20) {
+        world.exitUnderground(bot.root);
+        showToast('🏙️ 지상으로 올라왔어요!', 'mint');
+      }
+    } else {
+      const bp = bot.getPosition();
+      const ex = world.getNearestSubwayExit(bp.x, bp.z);
+      if (ex) {
+        world.enterUnderground(bot.root);
+        showToast(`🚇 ${ex.stationName} 지하상가로 내려왔어요!`, 'mint');
+      }
+    }
+    return;
+  }
+
   if (code === 'KeyE') {
     const opened = bot.toggleManualLid();
     btnLid.classList.toggle('active', opened);
     sound.playLidSlide(opened);
     showToast(opened ? '로봇 뚜껑을 슬라이드해서 열었어요!' : '로봇 뚜껑을 닫았어요!', 'mint');
   } else if (code === 'Space') {
-    sound.playRobotBeep();
-    bot.triggerHappy();
-    const bp = bot.getPosition();
-    world.waveNearbyWalkers(bp.x, bp.z);
-    showToast('삐빅~ 강남역 시민들에게 인사했어요 ^^', 'mint');
+    sound.init();
+    if (eventManager.hasExtinguisher) {
+      eventManager.sprayWater();
+    } else {
+      sound.playRobotBeep();
+      bot.triggerHappy();
+      const bp = bot.getPosition();
+      world.waveNearbyWalkers(bp.x, bp.z);
+      showToast('삐빅~ 강남역 시민들에게 인사했어요 ^^', 'mint');
+    }
   }
 });
 
@@ -416,6 +478,20 @@ btnLid.addEventListener('click', () => {
   const opened = bot.toggleManualLid();
   btnLid.classList.toggle('active', opened);
   sound.playLidSlide(opened);
+});
+
+btnUnderground?.addEventListener('click', () => {
+  if (world.inUnderground) {
+    world.exitUnderground(bot.root);
+    showToast('🏙️ 지상으로 올라왔어요!', 'mint');
+  } else {
+    const bp = bot.getPosition();
+    const ex = world.getNearestSubwayExit(bp.x, bp.z);
+    if (ex) {
+      world.enterUnderground(bot.root);
+      showToast(`🚇 ${ex.stationName} 지하상가로 내려왔어요!`, 'mint');
+    }
+  }
 });
 
 btnUpgrade.addEventListener('click', () => {
@@ -594,6 +670,7 @@ function animate() {
   traffic.update(dt, elapsed, bot.getPosition(), bot.radius);
   if (gameStarted && !gameOver) {
     delivery.update(dt, elapsed);
+    eventManager.update(dt, elapsed);
   }
 
   // Update Camera (Scenic title orbit OR smooth follow with hero lid-open close-up!)
@@ -657,18 +734,37 @@ function animate() {
       cwBanner.classList.add('hidden');
     }
 
+    if (btnUnderground) {
+      if (world.inUnderground) {
+        btnUnderground.classList.remove('hidden');
+        btnUnderground.textContent = '🏙️ 지상 올라가기';
+      } else {
+        const nearEx = world.getNearestSubwayExit(bp.x, bp.z);
+        if (nearEx) {
+          btnUnderground.classList.remove('hidden');
+          btnUnderground.textContent = '🚇 지하상가 (Enter)';
+        } else {
+          btnUnderground.classList.add('hidden');
+        }
+      }
+    }
+
     if (zoneBadge) {
-      const north = bp.z < -78;
-      const east = bp.x > 88;
-      if (Math.abs(bp.x) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '강남역';
-      else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '역삼역';
-      else if (Math.abs(bp.x) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '신논현역';
-      else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '언주역';
-      else if (Math.abs(bp.z) < 22) zoneBadge.textContent = '테헤란로';
-      else if (Math.abs(bp.z + 155) < 22) zoneBadge.textContent = '봉은사로';
-      else if (Math.abs(bp.x) < 24) zoneBadge.textContent = '강남대로';
-      else if (Math.abs(bp.x - 175) < 24) zoneBadge.textContent = '논현로';
-      else zoneBadge.textContent = north ? (east ? '언주역' : '신논현역') : (east ? '역삼역' : '강남역');
+      if (world.inUnderground) {
+        zoneBadge.textContent = '지하상가';
+      } else {
+        const north = bp.z < -78;
+        const east = bp.x > 88;
+        if (Math.abs(bp.x) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '강남역';
+        else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z) < 38) zoneBadge.textContent = '역삼역';
+        else if (Math.abs(bp.x) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '신논현역';
+        else if (Math.abs(bp.x - 175) < 38 && Math.abs(bp.z + 155) < 38) zoneBadge.textContent = '언주역';
+        else if (Math.abs(bp.z) < 22) zoneBadge.textContent = '테헤란로';
+        else if (Math.abs(bp.z + 155) < 22) zoneBadge.textContent = '봉은사로';
+        else if (Math.abs(bp.x) < 24) zoneBadge.textContent = '강남대로';
+        else if (Math.abs(bp.x - 175) < 24) zoneBadge.textContent = '논현로';
+        else zoneBadge.textContent = north ? (east ? '언주역' : '신논현역') : (east ? '역삼역' : '강남역');
+      }
     }
 
     minimap.render(bot, traffic, delivery, elapsed);

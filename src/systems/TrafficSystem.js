@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { WORLD, TRAFFIC_TIMING } from '../config/worldData.js';
-import { createPedSignalTexture, createBusSignTexture } from '../utils/canvasTextures.js';
+import {
+  createPedSignalTexture,
+  createBusSignTexture,
+  createAlloyWheelTexture,
+  createBusWindowTextures,
+} from '../utils/canvasTextures.js';
 
 const PHASES = [
   { name: 'NS_GREEN', duration: TRAFFIC_TIMING.NS_GREEN },
@@ -89,8 +94,9 @@ export class TrafficSystem {
   }
 
   _buildTrafficLights() {
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#2b323b', metalness: 0.55, roughness: 0.4 });
-    const housingMat = new THREE.MeshStandardMaterial({ color: '#1a1f26', roughness: 0.5 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#7b838c', metalness: 0.72, roughness: 0.28 });
+    const darkBracketMat = new THREE.MeshStandardMaterial({ color: '#262b33', metalness: 0.5, roughness: 0.4 });
+    const housingMat = new THREE.MeshStandardMaterial({ color: '#181c22', roughness: 0.45, metalness: 0.2 });
 
     // 16 Overhead Vehicle Traffic Signal Gantries (4 per station!)
     const gantries = [
@@ -120,16 +126,20 @@ export class TrafficSystem {
       const g = new THREE.Group();
       g.position.set(cfg.x, WORLD.SIDEWALK_Y, cfg.z);
 
-      // Vertical main pole
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 6.4, 10), poleMat);
-      pole.position.y = 3.2;
+      // Brushed galvanized steel mast pole with base flange
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.35, 12), darkBracketMat);
+      flange.position.y = 0.175;
+      g.add(flange);
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 6.5, 12), poleMat);
+      pole.position.y = 3.25;
       pole.castShadow = true;
       g.add(pole);
 
-      // Horizontal cantilevered arm
-      const armLen = 6.2;
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, armLen, 8), poleMat);
-      arm.position.set(cfg.armDirX * (armLen / 2), 6.0, cfg.armDirZ * (armLen / 2));
+      // Tapered horizontal cantilevered mast arm + upper tension strut
+      const armLen = 6.4;
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, armLen, 10), poleMat);
+      arm.position.set(cfg.armDirX * (armLen / 2), 6.02, cfg.armDirZ * (armLen / 2));
       if (cfg.armDirX !== 0) {
         arm.rotation.z = Math.PI / 2;
       } else {
@@ -138,28 +148,44 @@ export class TrafficSystem {
       arm.castShadow = true;
       g.add(arm);
 
-      // Signal Housing with 3 horizontal lamps (visible from both front & back so player always sees signal!)
+      // Realistic Korean 3-Lamp Signal Head with Sun Visor Hoods (matching bottom-left of reference image!)
       const head = new THREE.Group();
-      head.position.set(cfg.armDirX * 4.2, 5.72, cfg.armDirZ * 4.2);
+      head.position.set(cfg.armDirX * 4.35, 5.76, cfg.armDirZ * 4.35);
       head.rotation.y = cfg.faceRotY;
 
-      const box = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.78, 0.44), housingMat);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.74, 0.42), housingMat);
       box.castShadow = true;
       head.add(box);
+
+      const backplate = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.88, 0.06), darkBracketMat);
+      backplate.position.z = -0.18;
+      head.add(backplate);
+
+      const visorGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.34, 14, 1, true, -Math.PI * 0.15, Math.PI * 1.3);
+      visorGeo.rotateX(Math.PI / 2);
 
       const makeLamp = (lx, baseColor) => {
         const mat = new THREE.MeshStandardMaterial({
           color: baseColor,
           emissive: baseColor,
           emissiveIntensity: 0.1,
-          roughness: 0.2,
+          roughness: 0.18,
         });
-        const bulbF = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), mat);
-        bulbF.position.set(lx, 0, 0.16);
+        const bulbF = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 12), mat);
+        bulbF.scale.set(1, 1, 0.45);
+        bulbF.position.set(lx, 0, 0.2);
         head.add(bulbF);
-        // Back repeater lens so the player can read the light from any camera angle!
-        const bulbB = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), mat);
-        bulbB.position.set(lx, 0, -0.16);
+
+        const visor = new THREE.Mesh(
+          visorGeo,
+          new THREE.MeshStandardMaterial({ color: '#14181d', roughness: 0.5, side: THREE.DoubleSide })
+        );
+        visor.position.set(lx, 0.03, 0.32);
+        head.add(visor);
+
+        const bulbB = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), mat);
+        bulbB.scale.set(1, 1, 0.4);
+        bulbB.position.set(lx, 0, -0.22);
         head.add(bulbB);
         return mat;
       };
@@ -293,185 +319,463 @@ export class TrafficSystem {
     this._lastPedState.EW_WALK = st.ewWalk;
   }
 
+  _getSculptedProfileGeo(key, points, width, bevel = 0.11) {
+    if (!this._geoCache) this._geoCache = new Map();
+    if (this._geoCache.has(key)) return this._geoCache.get(key);
+
+    const shape = new THREE.Shape();
+    points.forEach(([z, y], idx) => {
+      if (idx === 0) shape.moveTo(z, y);
+      else shape.lineTo(z, y);
+    });
+    shape.closePath();
+
+    const innerDepth = Math.max(0.2, width - bevel * 2);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: innerDepth,
+      bevelEnabled: true,
+      bevelThickness: bevel,
+      bevelSize: bevel * 0.85,
+      bevelSegments: 3,
+      curveSegments: 8,
+    });
+    geo.translate(0, 0, -innerDepth / 2);
+    geo.rotateY(-Math.PI / 2);
+    geo.computeVertexNormals();
+    this._geoCache.set(key, geo);
+    return geo;
+  }
+
   _createVehicleMesh(kind) {
     const group = new THREE.Group();
-    const darkGlassMat = new THREE.MeshStandardMaterial({ color: '#273547', roughness: 0.18, metalness: 0.4 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: '#22262c', roughness: 0.85 });
-    const hubMat = new THREE.MeshStandardMaterial({ color: '#ced5de', roughness: 0.35, metalness: 0.5 });
-    const headMat = new THREE.MeshStandardMaterial({ color: '#fff8db', emissive: '#fff0b8', emissiveIntensity: 1.5 });
-    const brakeMat = new THREE.MeshStandardMaterial({ color: '#991b22', emissive: '#ff2433', emissiveIntensity: 0.25 });
+    const darkGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#19222c',
+      roughness: 0.08,
+      metalness: 0.25,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#1d2128', roughness: 0.55, metalness: 0.3 });
+    const grilleMat = new THREE.MeshStandardMaterial({ color: '#14171c', roughness: 0.4, metalness: 0.6 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#1c1f24', roughness: 0.82 });
+    const hubMat = new THREE.MeshStandardMaterial({ color: '#d8dee6', roughness: 0.25, metalness: 0.78 });
+    const headMat = new THREE.MeshStandardMaterial({ color: '#fffbe6', emissive: '#fff2bf', emissiveIntensity: 1.7 });
+    const brakeMat = new THREE.MeshStandardMaterial({ color: '#8f1822', emissive: '#ff2433', emissiveIntensity: 0.28 });
 
-    let length = 4.2;
-    let width = 1.85;
+    let length = 4.3;
+    let width = 1.86;
     let wheelPositions = [];
 
     if (kind === 'seoulBusBlue' || kind === 'seoulBusGreen') {
-      length = 8.4;
-      width = 2.3;
+      length = 8.6;
+      width = 2.36;
       const isBlue = kind === 'seoulBusBlue';
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: isBlue ? '#2868c7' : '#2fa362',
-        roughness: 0.38,
-        metalness: 0.12,
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: isBlue ? '#2868c7' : '#35a856',
+        roughness: 0.24,
+        metalness: 0.18,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.14,
       });
-      const roofMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.45 });
+      const podMat = new THREE.MeshStandardMaterial({ color: '#f0f3f7', roughness: 0.42 });
 
-      const body = new THREE.Mesh(new THREE.BoxGeometry(width, 2.35, length), bodyMat);
-      body.position.y = 1.55;
+      // Smooth beveled Seoul city bus silhouette
+      const busGeo = this._getSculptedProfileGeo(
+        'bus_body',
+        [
+          [-4.2, 0.38],
+          [4.12, 0.38],
+          [4.26, 0.62],
+          [4.24, 2.55],
+          [4.02, 2.86],
+          [-4.05, 2.86],
+          [-4.24, 2.66],
+          [-4.24, 0.55],
+        ],
+        width,
+        0.13
+      );
+      const body = new THREE.Mesh(busGeo, bodyMat);
       body.castShadow = true;
       body.receiveShadow = true;
       group.add(body);
 
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(width - 0.12, 0.24, length - 0.2), roofMat);
-      roof.position.y = 2.82;
-      group.add(roof);
+      // Flush panoramic passenger window belt with warm lit interior cabin texture (Image 3!)
+      const busWinTex = createBusWindowTextures();
+      const busCabinMat = new THREE.MeshStandardMaterial({
+        map: busWinTex.map,
+        emissive: '#ffffff',
+        emissiveMap: busWinTex.emissiveMap,
+        emissiveIntensity: 0.38,
+        roughness: 0.14,
+        metalness: 0.25,
+      });
+      this.world.nightEmissiveMaterials.push(busCabinMat);
 
-      // Side panoramic bus windows
-      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.92, length - 1.1), darkGlassMat);
-      sideWin.position.y = 1.95;
+      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(width + 0.03, 0.98, length - 1.15), [
+        busCabinMat,
+        busCabinMat,
+        trimMat,
+        trimMat,
+        darkGlassMat,
+        darkGlassMat,
+      ]);
+      sideWin.position.set(0, 1.96, 0.05);
       group.add(sideWin);
+      for (const pz of [-2.4, -0.8, 0.8, 2.4]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, 1.0, 0.11), trimMat);
+        pillar.position.set(0, 1.96, pz);
+        group.add(pillar);
+      }
 
-      // Front windshield
-      const frontWin = new THREE.Mesh(new THREE.BoxGeometry(width - 0.22, 1.1, 0.08), darkGlassMat);
-      frontWin.position.set(0, 1.9, length / 2 + 0.01);
+      // Transit folding passenger doors on right curb side (-X in +Z local forward)
+      for (const dz of [2.95, -0.25]) {
+        const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.85, 0.88), darkGlassMat);
+        doorGlass.position.set(-width / 2 - 0.01, 1.38, dz);
+        group.add(doorGlass);
+      }
+
+      // Curved black front windshield mask
+      const frontWin = new THREE.Mesh(new THREE.BoxGeometry(width - 0.24, 1.18, 0.12), darkGlassMat);
+      frontWin.position.set(0, 1.92, length / 2 - 0.04);
+      frontWin.rotation.x = -0.05;
       group.add(frontWin);
+
+      // Iconic White Rooftop AC Pod with 4 Dark Circular Fan Grilles (bottom-right of reference image!)
+      const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.26, 3.35), podMat);
+      acPod.position.set(0, 3.04, -0.35);
+      acPod.castShadow = true;
+      group.add(acPod);
+      for (const fz of [-1.45, -0.72, 0.02, 0.75]) {
+        const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 14), grilleMat);
+        fan.position.set(0, 3.16, fz);
+        group.add(fan);
+      }
 
       // Crisp Seoul Bus LED Route Header
       const busTex = isBlue
         ? this.busTextures[Math.floor(Math.random() * 2)]
         : this.busTextures[2];
       const ledSign = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.75, 0.42),
+        new THREE.PlaneGeometry(1.75, 0.4),
         new THREE.MeshStandardMaterial({
           map: busTex,
           emissive: '#ffffff',
           emissiveMap: busTex,
-          emissiveIntensity: 0.85,
+          emissiveIntensity: 0.9,
         })
       );
-      ledSign.position.set(0, 2.55, length / 2 + 0.03);
+      ledSign.position.set(0, 2.58, length / 2 + 0.04);
       group.add(ledSign);
 
+      // Bus wing mirrors
+      for (const sx of [-1, 1]) {
+        const mir = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.18), trimMat);
+        mir.position.set(sx * (width / 2 + 0.12), 1.95, length / 2 - 0.12);
+        group.add(mir);
+      }
+
       wheelPositions = [
-        [-width / 2, 0.46, 2.55],
-        [width / 2, 0.46, 2.55],
-        [-width / 2, 0.46, -2.55],
-        [width / 2, 0.46, -2.55],
+        [-width / 2 + 0.04, 0.46, 2.55],
+        [width / 2 - 0.04, 0.46, 2.55],
+        [-width / 2 + 0.04, 0.46, -2.55],
+        [width / 2 - 0.04, 0.46, -2.55],
       ];
     } else if (kind === 'van') {
-      length = 4.9;
-      width = 1.95;
-      const cabMat = new THREE.MeshStandardMaterial({ color: '#f5f7fa', roughness: 0.45 });
-      const cargoMat = new THREE.MeshStandardMaterial({ color: '#dcecf5', roughness: 0.55 });
-      const stripeMat = new THREE.MeshStandardMaterial({ color: '#3bb59b', roughness: 0.5 });
+      length = 4.95;
+      width = 1.96;
+      const cabMat = new THREE.MeshPhysicalMaterial({ color: '#f4f6f9', roughness: 0.26, metalness: 0.15, clearcoat: 0.85 });
+      const cargoMat = new THREE.MeshStandardMaterial({ color: '#e6edf4', roughness: 0.42, metalness: 0.1 });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: '#2b9e84', roughness: 0.45 });
 
-      const cargo = new THREE.Mesh(new THREE.BoxGeometry(width, 1.75, 3.2), cargoMat);
-      cargo.position.set(0, 1.38, -0.75);
+      const cargo = new THREE.Mesh(new THREE.BoxGeometry(width, 1.78, 3.15), cargoMat);
+      cargo.position.set(0, 1.38, -0.82);
       cargo.castShadow = true;
+      cargo.receiveShadow = true;
       group.add(cargo);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.28, 3.22), stripeMat);
-      stripe.position.set(0, 1.35, -0.75);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(width + 0.03, 0.24, 3.17), stripeMat);
+      stripe.position.set(0, 1.28, -0.82);
       group.add(stripe);
 
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(width - 0.08, 1.35, 1.65), cabMat);
-      cab.position.set(0, 1.15, 1.6);
+      const cabGeo = this._getSculptedProfileGeo(
+        'van_cab',
+        [
+          [0.7, 0.36],
+          [2.38, 0.36],
+          [2.45, 0.85],
+          [2.22, 1.32],
+          [1.76, 1.95],
+          [0.7, 1.98],
+        ],
+        width - 0.08,
+        0.1
+      );
+      const cab = new THREE.Mesh(cabGeo, cabMat);
       cab.castShadow = true;
       group.add(cab);
 
-      const win = new THREE.Mesh(new THREE.BoxGeometry(width - 0.2, 0.62, 1.3), darkGlassMat);
-      win.position.set(0, 1.48, 1.68);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(width - 0.22, 0.56, 0.9), darkGlassMat);
+      win.position.set(0, 1.56, 1.75);
+      win.rotation.x = 0.42;
       group.add(win);
 
       wheelPositions = [
-        [-width / 2, 0.4, 1.5],
-        [width / 2, 0.4, 1.5],
-        [-width / 2, 0.4, -1.55],
-        [width / 2, 0.4, -1.55],
+        [-width / 2 + 0.05, 0.4, 1.52],
+        [width / 2 - 0.05, 0.4, 1.52],
+        [-width / 2 + 0.05, 0.4, -1.55],
+        [width / 2 - 0.05, 0.4, -1.55],
+      ];
+    } else if (kind === 'minivan') {
+      // Korean White/Silver Passenger Minivan (Starex / Carnival style — right in center of Image 3!)
+      length = 4.88;
+      width = 1.95;
+      const vanColors = ['#f2f4f7', '#dfe4ec', '#2c323b'];
+      const color = vanColors[Math.floor(Math.random() * vanColors.length)];
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.2,
+        metalness: 0.34,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.1,
+      });
+
+      const bodyGeo = this._getSculptedProfileGeo(
+        'minivan_body',
+        [
+          [-2.38, 0.34],
+          [2.32, 0.34],
+          [2.42, 0.65],
+          [2.28, 1.06],
+          [1.42, 1.24],
+          [0.72, 1.82],
+          [-2.18, 1.8],
+          [-2.38, 1.2],
+          [-2.42, 0.62],
+        ],
+        width,
+        0.12
+      );
+      const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      group.add(bodyMesh);
+
+      const glassGeo = this._getSculptedProfileGeo(
+        'minivan_glass',
+        [
+          [-2.22, 1.16],
+          [1.34, 1.18],
+          [0.68, 1.74],
+          [-2.12, 1.73],
+        ],
+        width - 0.14,
+        0.05
+      );
+      group.add(new THREE.Mesh(glassGeo, darkGlassMat));
+
+      // Sliding door track & B/C-pillars
+      for (const pz of [-0.95, 0.15]) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(width - 0.02, 0.56, 0.1), trimMat);
+        pil.position.set(0, 1.45, pz);
+        group.add(pil);
+      }
+
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.3, 0.08), grilleMat);
+      grille.position.set(0, 0.64, length / 2 - 0.02);
+      group.add(grille);
+
+      wheelPositions = [
+        [-width / 2 + 0.06, 0.36, 1.54],
+        [width / 2 - 0.06, 0.36, 1.54],
+        [-width / 2 + 0.06, 0.36, -1.52],
+        [width / 2 - 0.06, 0.36, -1.52],
       ];
     } else {
-      // Seoul Taxi or Stylish Modern Sedan / SUV
+      // Sculpted Aerodynamic Seoul Taxi / Modern Sedan / Crossover SUV (matching reference photo!)
       const isTaxi = kind === 'taxiOrange' || kind === 'taxiSilver';
       const isSuv = kind === 'suv';
-      length = isSuv ? 4.45 : 4.15;
-      width = isSuv ? 1.92 : 1.82;
+      length = isSuv ? 4.52 : 4.35;
+      width = isSuv ? 1.92 : 1.84;
 
-      const sedanPalette = ['#f2f4f7', '#8ab4cf', '#58708a', '#e89b84', '#9ec9b8', '#424b59', '#e8d8b7'];
+      const sedanPalette = ['#e7ebf0', '#cfd6de', '#49525e', '#29303a', '#7c8a99', '#d8dfe6', '#5e6b7a'];
       const color =
         kind === 'taxiOrange'
-          ? '#f27824'
+          ? '#e57b35'
           : kind === 'taxiSilver'
-            ? '#cfd6df'
+            ? '#d6dce3'
             : sedanPalette[Math.floor(Math.random() * sedanPalette.length)];
 
-      const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.22 });
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.2,
+        metalness: 0.38,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.1,
+      });
 
-      const lower = new THREE.Mesh(
-        new THREE.BoxGeometry(width, isSuv ? 0.85 : 0.72, length),
-        bodyMat
+      const chassisProfile = isSuv
+        ? [
+            [-2.18, 0.34],
+            [2.14, 0.34],
+            [2.24, 0.62],
+            [2.16, 0.96],
+            [1.15, 1.08],
+            [0.45, 1.66],
+            [-1.58, 1.64],
+            [-2.08, 1.12],
+            [-2.22, 0.68],
+          ]
+        : [
+            [-2.12, 0.31],
+            [2.08, 0.31],
+            [2.18, 0.56],
+            [2.06, 0.84],
+            [1.06, 0.98],
+            [0.28, 1.46],
+            [-1.08, 1.45],
+            [-1.78, 1.04],
+            [-2.14, 0.92],
+            [-2.18, 0.56],
+          ];
+
+      const bodyGeo = this._getSculptedProfileGeo(
+        isSuv ? 'suv_body' : 'sedan_body',
+        chassisProfile,
+        width,
+        0.12
       );
-      lower.position.y = isSuv ? 0.78 : 0.68;
-      lower.castShadow = true;
-      lower.receiveShadow = true;
-      group.add(lower);
+      const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      group.add(bodyMesh);
 
-      const cabinLen = isSuv ? 2.55 : 2.15;
-      const cabinH = isSuv ? 0.72 : 0.62;
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(width - 0.22, cabinH, cabinLen), bodyMat);
-      cabin.position.set(0, (isSuv ? 1.45 : 1.28), -0.18);
-      cabin.castShadow = true;
-      group.add(cabin);
-
-      const glass = new THREE.Mesh(
-        new THREE.BoxGeometry(width - 0.16, cabinH - 0.14, cabinLen - 0.16),
-        darkGlassMat
+      // Sleek Flush Tinted Greenhouse Glass (windshield + rear glass + side windows)
+      const glassProfile = isSuv
+        ? [
+            [-1.52, 1.06],
+            [1.04, 1.05],
+            [0.42, 1.59],
+            [-1.48, 1.57],
+          ]
+        : [
+            [-1.66, 1.01],
+            [0.98, 0.96],
+            [0.25, 1.4],
+            [-1.04, 1.39],
+          ];
+      const glassGeo = this._getSculptedProfileGeo(
+        isSuv ? 'suv_glass' : 'sedan_glass',
+        glassProfile,
+        width - 0.16,
+        0.05
       );
-      glass.position.set(0, (isSuv ? 1.45 : 1.28), -0.18);
-      group.add(glass);
+      const glassMesh = new THREE.Mesh(glassGeo, darkGlassMat);
+      group.add(glassMesh);
+
+      // Black B-pillar window divider + chrome lower window beltline + shark-fin roof antenna
+      const bPillar = new THREE.Mesh(new THREE.BoxGeometry(width - 0.08, 0.42, 0.1), trimMat);
+      bPillar.position.set(0, isSuv ? 1.34 : 1.2, -0.18);
+      group.add(bPillar);
+
+      const chromeMat = new THREE.MeshStandardMaterial({ color: '#dce3ec', metalness: 0.88, roughness: 0.18 });
+      const beltTrim = new THREE.Mesh(new THREE.BoxGeometry(width - 0.03, 0.03, isSuv ? 2.4 : 2.1), chromeMat);
+      beltTrim.position.set(0, isSuv ? 1.06 : 0.98, -0.25);
+      group.add(beltTrim);
+
+      const sharkFin = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 4), bodyMat);
+      sharkFin.position.set(0, isSuv ? 1.72 : 1.52, -0.95);
+      group.add(sharkFin);
+
+      // Front radiator grille & lower air intake
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.54, 0.24, 0.08), grilleMat);
+      grille.position.set(0, 0.56, length / 2 - 0.02);
+      group.add(grille);
+
+      // Side mirrors
+      for (const sx of [-1, 1]) {
+        const mir = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.18), bodyMat);
+        mir.position.set(sx * (width / 2 + 0.05), 1.04, 0.72);
+        group.add(mir);
+      }
 
       if (isTaxi) {
         const capMat = new THREE.MeshStandardMaterial({
-          color: '#ffd942',
-          emissive: '#ffbe26',
-          emissiveIntensity: 0.9,
+          color: '#ffd642',
+          emissive: '#ffb81c',
+          emissiveIntensity: 0.85,
+          roughness: 0.3,
         });
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.3), capMat);
-        cap.position.set(0, 1.7, -0.15);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.17, 0.26), capMat);
+        cap.position.set(0, isSuv ? 1.76 : 1.56, -0.15);
         group.add(cap);
       }
 
       wheelPositions = [
-        [-width / 2, 0.36, 1.28],
-        [width / 2, 0.36, 1.28],
-        [-width / 2, 0.36, -1.28],
-        [width / 2, 0.36, -1.28],
+        [-width / 2 + 0.06, 0.35, 1.34],
+        [width / 2 - 0.06, 0.35, 1.34],
+        [-width / 2 + 0.06, 0.35, -1.32],
+        [width / 2 - 0.06, 0.35, -1.32],
       ];
     }
 
-    // Headlights (+Z front) & Brake lights (-Z rear)
-    for (const sx of [-width * 0.34, width * 0.34]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.08), headMat);
-      hl.position.set(sx, 0.72, length / 2 + 0.02);
+    // Soft Ambient-Occlusion Ground Shadow Decal underneath vehicle (grounds cars realistically!)
+    const shadowDecal = new THREE.Mesh(
+      new THREE.PlaneGeometry(width + 0.35, length + 0.45),
+      new THREE.MeshBasicMaterial({
+        color: '#0e131a',
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+      })
+    );
+    shadowDecal.rotation.x = -Math.PI / 2;
+    shadowDecal.position.y = 0.02;
+    group.add(shadowDecal);
+
+    // Wrap-around LED Headlights (+Z front), White Korean License Plates & Modern LED Tail-Light Bar (-Z rear)
+    const plateMat = new THREE.MeshStandardMaterial({ color: '#f4f7fa', roughness: 0.4 });
+    const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.13, 0.05), plateMat);
+    frontPlate.position.set(0, 0.46, length / 2);
+    group.add(frontPlate);
+    const rearPlate = frontPlate.clone();
+    rearPlate.position.set(0, 0.62, -length / 2);
+    group.add(rearPlate);
+
+    // Full-width subtle LED tail-light bar on modern cars
+    if (!kind.startsWith('seoulBus') && kind !== 'van') {
+      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 0.055, 0.09), brakeMat);
+      lightBar.position.set(0, 0.82, -length / 2 + 0.03);
+      group.add(lightBar);
+    }
+
+    for (const sx of [-width * 0.33, width * 0.33]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.1), headMat);
+      hl.position.set(sx, 0.72, length / 2 - 0.03);
       group.add(hl);
 
-      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.08), brakeMat);
-      bl.position.set(sx, 0.74, -length / 2 - 0.02);
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.1), brakeMat);
+      bl.position.set(sx, 0.78, -length / 2 + 0.03);
       group.add(bl);
     }
 
-    // 4 Wheels
-    const wheelR = kind.startsWith('seoulBus') ? 0.46 : 0.36;
-    const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.26, 12);
+    // 4 Textured 5-Spoke Alloy Wheels!
+    const wheelR = kind.startsWith('seoulBus') ? 0.46 : 0.35;
+    const wheelTex = createAlloyWheelTexture();
+    const rimCapMat = new THREE.MeshStandardMaterial({
+      map: wheelTex,
+      roughness: 0.32,
+      metalness: 0.68,
+    });
+    const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.25, 18);
     wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(wheelR * 0.52, wheelR * 0.52, 0.28, 10);
-    hubGeo.rotateZ(Math.PI / 2);
+    const wheelMats = [wheelMat, rimCapMat, rimCapMat];
 
     const wheels = [];
     for (const [wx, wy, wz] of wheelPositions) {
       const wGroup = new THREE.Group();
       wGroup.position.set(wx, wy, wz);
-      wGroup.add(new THREE.Mesh(wheelGeo, wheelMat));
-      wGroup.add(new THREE.Mesh(hubGeo, hubMat));
+      wGroup.add(new THREE.Mesh(wheelGeo, wheelMats));
       group.add(wGroup);
       wheels.push(wGroup);
     }
@@ -487,10 +791,11 @@ export class TrafficSystem {
       return 'taxiOrange';
     }
     const r = Math.random();
-    if (r < 0.18) return 'taxiOrange';
-    if (r < 0.3) return 'taxiSilver';
-    if (r < 0.44) return 'van';
-    if (r < 0.72) return 'sedan';
+    if (r < 0.16) return 'taxiOrange';
+    if (r < 0.28) return 'taxiSilver';
+    if (r < 0.42) return 'minivan';
+    if (r < 0.52) return 'van';
+    if (r < 0.78) return 'sedan';
     return 'suv';
   }
 

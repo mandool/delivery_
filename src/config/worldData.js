@@ -24,6 +24,10 @@ export const WORLD = {
   EW_HALF_W: 7.8,         // Teheran-ro (Z = 0, 4 lanes)
   BONGEUNSA_Z: -155,      // Bongeunsa-ro centerline (Z = -155)
   BONGEUNSA_HALF_W: 7.8,  // Bongeunsa-ro (4 lanes)
+  // Inner Central Alleyways (강남 먹자골목 & 역삼 사잇길)
+  INNER_NS_X: 88,
+  INNER_EW_Z: -77.5,
+  INNER_HALF_W: 4.2,
   // 16 Crosswalks (4 at each of the 4 stations!)
   CROSSWALKS: [
     // 강남역 (0, 0)
@@ -421,6 +425,127 @@ export const STORES = [
       { name: '바스크 치즈케이크 & 라떼', icon: '🍰', reward: 180 },
     ],
   },
+  // 6 New Stores along the Inner Central Streets!
+  {
+    id: 'center_ramen',
+    name: '역삼 라멘하우스',
+    subtitle: 'YEOKSAM RAMEN',
+    station: '강남 먹자골목',
+    buildingPos: { x: 52.0, z: -64.0 },
+    pickupPos: { x: 52.0, z: -69.5 },
+    facing: 'N',
+    awningColor: '#d9534f',
+    wallColor: '#fff5eb',
+    accentColor: '#9e2e2b',
+    signBg: '#7a1f1c',
+    signText: '#fff5eb',
+    icon: '🍜',
+    cargoType: 'foodbag',
+    items: [
+      { name: '돈코츠 차슈 라멘 세트', icon: '🍜', reward: 165 },
+      { name: '교자 만두 & 탄탄멘', icon: '🥟', reward: 170 },
+    ],
+  },
+  {
+    id: 'center_burger',
+    name: '테헤란 수제버거',
+    subtitle: 'TEHERAN BURGER',
+    station: '역삼 사잇길',
+    buildingPos: { x: 74.0, z: -48.0 },
+    pickupPos: { x: 79.5, z: -48.0 },
+    facing: 'E',
+    awningColor: '#e89b3c',
+    wallColor: '#fdf6ea',
+    accentColor: '#b56a14',
+    signBg: '#7a4509',
+    signText: '#fff7e6',
+    icon: '🍔',
+    cargoType: 'foodbag',
+    items: [
+      { name: '트러플 치즈버거 & 감자튀김', icon: '🍔', reward: 160 },
+      { name: '크리스피 치킨버거 콤보', icon: '🍟', reward: 155 },
+    ],
+  },
+  {
+    id: 'center_katsu',
+    name: '센트럴 돈까스',
+    subtitle: 'CENTRAL KATSU',
+    station: '강남 먹자골목',
+    buildingPos: { x: 122.0, z: -90.0 },
+    pickupPos: { x: 122.0, z: -84.5 },
+    facing: 'S',
+    awningColor: '#c97a38',
+    wallColor: '#fff8ef',
+    accentColor: '#8c4e1b',
+    signBg: '#63340e',
+    signText: '#fff6e8',
+    icon: '🍱',
+    cargoType: 'foodbag',
+    items: [
+      { name: '등심 카츠 & 우동 정식', icon: '🍱', reward: 170 },
+      { name: '치즈 롤카츠 도시락', icon: '🍛', reward: 165 },
+    ],
+  },
+  {
+    id: 'center_waffle',
+    name: '논현 와플하우스',
+    subtitle: 'NONHYEON WAFFLE',
+    station: '역삼 사잇길',
+    buildingPos: { x: 102.0, z: -112.0 },
+    pickupPos: { x: 96.5, z: -112.0 },
+    facing: 'W',
+    awningColor: '#e07a9a',
+    wallColor: '#fff4f7',
+    accentColor: '#ab4666',
+    signBg: '#7d2944',
+    signText: '#fff2f6',
+    icon: '🧇',
+    cargoType: 'cake',
+    items: [
+      { name: '벨기에 생크림 와플', icon: '🧇', reward: 150 },
+      { name: '아이스크림 크로플 박스', icon: '🍨', reward: 160 },
+    ],
+  },
+  {
+    id: 'center_smoothie',
+    name: '언주 스무디킹',
+    subtitle: 'EONJU SMOOTHIE',
+    station: '역삼 사잇길',
+    buildingPos: { x: 102.0, z: -46.0 },
+    pickupPos: { x: 96.5, z: -46.0 },
+    facing: 'W',
+    awningColor: '#48b59a',
+    wallColor: '#f0fbf8',
+    accentColor: '#247a65',
+    signBg: '#185949',
+    signText: '#ebfff9',
+    icon: '🥤',
+    cargoType: 'coffee',
+    items: [
+      { name: '스트로베리 스무디 2잔', icon: '🥤', reward: 145 },
+      { name: '망고 패션후르츠 에이드', icon: '🍹', reward: 150 },
+    ],
+  },
+  {
+    id: 'center_tteok',
+    name: '강남 떡볶이 골목',
+    subtitle: 'GANGNAM TTEOK',
+    station: '강남 먹자골목',
+    buildingPos: { x: 48.0, z: -90.0 },
+    pickupPos: { x: 48.0, z: -84.5 },
+    facing: 'S',
+    awningColor: '#e0533c',
+    wallColor: '#fff4ee',
+    accentColor: '#a82d1a',
+    signBg: '#801c0d',
+    signText: '#fff4ed',
+    icon: '🌶️',
+    cargoType: 'foodbag',
+    items: [
+      { name: '매콤 국물 떡볶이 & 순대', icon: '🌶️', reward: 145 },
+      { name: '모둠 튀김 & 어묵탕', icon: '🍢', reward: 155 },
+    ],
+  },
 ];
 
 // Walk-in Indoor Building Lobbies (robot can drive RIGHT INSIDE the open glass doorway!)
@@ -505,20 +630,30 @@ export const CUSTOMERS = [
   { id: 'c_lobby_th', name: '성민 (테헤란 오피스 1층 로비)', station: '테헤란로', indoor: true, lobbyName: '테헤란 오피스 로비', pos: { x: 132.0, z: 26.1 }, facing: Math.PI, shirtColor: '#7294e6', hairColor: '#21222c', thanks: ['엘리베이터 앞까지 직접 배달이라니 대박이에요! 🚀', '비가 와도 걱정 없는 로봇 배달이네요!'] },
   { id: 'c_lobby_sn', name: '보람 (신논현 미디어타워 로비)', station: '신논현역', indoor: true, lobbyName: '신논현 미디어타워 로비', pos: { x: 36.0, z: -129.4 }, facing: Math.PI, shirtColor: '#f08b7d', hairColor: '#3d2820', thanks: ['로비 자동문 지나서 딱 와주는 게 너무 귀엽다! 💛', '따뜻하게 잘 먹을게요, 조심히 가요!'] },
   { id: 'c_lobby_ej', name: '다혜 (언주 차메디컬 로비)', station: '언주역', indoor: true, lobbyName: '언주 차메디컬 로비', pos: { x: 132.0, z: -129.4 }, facing: Math.PI, shirtColor: '#a6c478', hairColor: '#2c221d', thanks: ['병원 로비 안까지 안전하게 와줘서 고마워요 🌿', '환자분들이랑 같이 보고 미소 지었어요!'] },
+
+  // 4 Center Alleyway Customers
+  { id: 'c_mid_1', name: '은지 (강남 먹자골목 벤치)', station: '강남 먹자골목', pos: { x: 64.0, z: -84.0 }, facing: 0.2, shirtColor: '#f4a261', hairColor: '#2e221d', thanks: ['먹자골목 안쪽까지 빠르게 와주셨네요! 감사해요 🍜', '맛있게 먹을게요!'] },
+  { id: 'c_mid_2', name: '재현 (역삼 사잇길 카페 앞)', station: '역삼 사잇길', pos: { x: 94.0, z: -62.0 }, facing: -1.5, shirtColor: '#4ea8de', hairColor: '#1f2128', thanks: ['중심부 사잇길이라 찾기 쉬웠죠? 고마워요! 🍔', '안전운행 최고!'] },
+  { id: 'c_mid_3', name: '수빈 (센트럴 포켓파크)', station: '강남 먹자골목', pos: { x: 112.0, z: -68.0 }, facing: 2.8, shirtColor: '#b5838d', hairColor: '#3a2923', thanks: ['공원 앞까지 딱 맞춰서 와줬어요 🌸', '오늘도 화이팅!'] },
+  { id: 'c_mid_4', name: '민재 (역삼 사잇길 오피스)', station: '역삼 사잇길', pos: { x: 81.0, z: -102.0 }, facing: 1.5, shirtColor: '#52b788', hairColor: '#222429', thanks: ['간식 덕분에 오후 업무 힘낼 수 있겠어요! ✨', '고마워요 배달봇!'] },
 ];
 
-// 8 Foreign Tourist Guide Stands (Test: Japanese tourists who FOLLOW behind your robot!)
-export const TOURIST_STANDS = [
-  { id: 'tour_gn_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (유키)', greeting: 'すみません、駅三駅まで案内してもらえますか？', pos: { x: 16.5, z: -19.5 }, destStation: '역삼역', destPos: { x: 158.5, z: -18.5 }, fare: 260, shirtColor: '#f5a9b8', hairColor: '#2a2220', thanks: 'ありがとうございます！本当に親切なロボットですね！✨', thanksKo: '감사합니다! 정말 친절한 로봇이네요!' },
-  { id: 'tour_gn_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (켄타)', greeting: '新論峴駅までついて行ってもいいですか？', pos: { x: -16.5, z: -19.5 }, destStation: '신논현역', destPos: { x: -16.5, z: -139.0 }, fare: 250, shirtColor: '#7ec8e3', hairColor: '#22242d', thanks: '助かりました！韓国旅行が楽しくなりました！', thanksKo: '덕분에 찾았어요! 한국 여행이 즐거워졌어요!' },
-  { id: 'tour_ys_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (사쿠라)', greeting: '江南駅まで道を教えていただけますか？', pos: { x: 159.5, z: -19.0 }, destStation: '강남역', destPos: { x: 18.5, z: -19.0 }, fare: 260, shirtColor: '#ffd166', hairColor: '#3a2920', thanks: 'すごいです！かわいい案内ロボットありがとう！💛', thanksKo: '대단해요! 귀여운 안내 로봇 고마워요!' },
-  { id: 'tour_ys_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하루)', greeting: '彦州駅の方へ行きたいのですが、案内できますか？', pos: { x: 191.5, z: -19.5 }, destStation: '언주역', destPos: { x: 191.5, z: -139.0 }, fare: 255, shirtColor: '#a0c4ff', hairColor: '#1f2128', thanks: '道に迷わず着けました！ありがとうございます！', thanksKo: '길 안 잃고 도착했어요! 감사합니다!' },
-  { id: 'tour_sn_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (미유)', greeting: '彦州駅まで一緒に行ってもらえますか？', pos: { x: 16.5, z: -171.0 }, destStation: '언주역', destPos: { x: 159.5, z: -171.0 }, fare: 270, shirtColor: '#caffbf', hairColor: '#352620', thanks: 'とても優しいですね！写真を撮りたくなりました！', thanksKo: '너무 친절해요! 사진 찍고 싶어졌어요!' },
-  { id: 'tour_sn_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (렌)', greeting: '江南駅まで先導してもらえると助かります！', pos: { x: 16.5, z: -139.0 }, destStation: '강남역', destPos: { x: 16.5, z: -19.0 }, fare: 250, shirtColor: '#bdb2ff', hairColor: '#24222b', thanks: 'カンナム駅に着きました！サンキューです！', thanksKo: '강남역에 도착했어요! 고마워요!' },
-  { id: 'tour_ej_1', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하나)', greeting: '駅三駅まで案内をお願いできますか？', pos: { x: 159.5, z: -139.0 }, destStation: '역삼역', destPos: { x: 159.5, z: -19.0 }, fare: 255, shirtColor: '#ffc6ff', hairColor: '#30221e', thanks: 'ありがとうございます！また会いたいですね！🌸', thanksKo: '감사합니다! 또 만나고 싶네요!' },
-  { id: 'tour_ej_2', nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (소라)', greeting: '新論峴駅までついて行ってもよろしいですか？', pos: { x: 159.5, z: -171.0 }, destStation: '신논현역', destPos: { x: 16.5, z: -171.0 }, fare: 270, shirtColor: '#9bf6ff', hairColor: '#22242a', thanks: '最高のガイドロボットでした！カムサハムニダ！', thanksKo: '최고의 가이드 로봇이었어요! 감사합니다!' },
+// Dynamic Japanese Tourist Profiles (spawn randomly anywhere on sidewalks & ask for 맛집 or random street drop-offs!)
+export const TOURIST_PROFILES = [
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (유키)', shirtColor: '#f5a9b8', hairColor: '#2a2220', thanks: 'ありがとうございます！美味しいお店が見つかりました！✨', thanksKo: '감사합니다! 덕분에 맛집을 찾았어요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (켄타)', shirtColor: '#7ec8e3', hairColor: '#22242d', thanks: '助かりました！韓国の街歩きがもっと楽しくなりました！', thanksKo: '큰 도움이 됐어요! 서울 거리 산책이 더 즐거워졌어요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (사쿠라)', shirtColor: '#ffd166', hairColor: '#3a2920', thanks: 'すごいです！ここまで案内してくれてありがとう！💛', thanksKo: '대단해요! 여기까지 안내해줘서 고마워요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하루)', shirtColor: '#a0c4ff', hairColor: '#1f2128', thanks: '道に迷わず着けました！とても親切なロボットですね！', thanksKo: '길 안 잃고 도착했어요! 정말 친절한 로봇이네요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (미유)', shirtColor: '#caffbf', hairColor: '#352620', thanks: 'わあ、ここです！写真を撮りたくなりました！📸', thanksKo: '와, 바로 여기예요! 사진 찍고 싶어졌어요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (렌)', shirtColor: '#bdb2ff', hairColor: '#24222b', thanks: 'バッチリ着きました！サンキュー、案内ロボット！', thanksKo: '딱 맞게 도착했어요! 고마워요 안내 로봇!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (하나)', shirtColor: '#ffc6ff', hairColor: '#30221e', thanks: 'ありがとうございます！また韓国に来たら会いたいな！🌸', thanksKo: '감사합니다! 한국에 또 오면 다시 만나고 싶어요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (소라)', shirtColor: '#9bf6ff', hairColor: '#22242a', thanks: '最高のガイドロボットでした！カムサハムニダ！', thanksKo: '최고의 가이드 로봇이었어요! 감사합니다!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (아오이)', shirtColor: '#f7b267', hairColor: '#2d211c', thanks: 'ひとりでは見つけられなかったです！本当にありがとう！', thanksKo: '혼자서는 못 찾았을 거예요! 정말 고마워요!' },
+  { nationality: 'JP', flag: '🇯🇵', name: '일본인 관광객 (다이키)', shirtColor: '#84dcc6', hairColor: '#1d2026', thanks: 'ソウルの街並み最高ですね！案内ありがとう！✨', thanksKo: '서울 거리 풍경 최고네요! 안내 고마워요!' },
 ];
-// Backward alias for any legacy references
+
+// Backward-compatible empty array placeholder (live dynamic stands live in world.getActiveTouristStands())
+export const TOURIST_STANDS = [];
 export const TAXI_STANDS = TOURIST_STANDS;
 
 // 16 Subway Exits across all 4 stations (real Seoul Metro line colors!)
@@ -556,18 +691,18 @@ export const UPGRADES = [
 export const TIME_PRESETS = {
   morning: {
     label: '아침',
-    skyTop: '#7cc7f7',
-    skyBottom: '#f9ebd2',
-    fogColor: '#dcecf7',
-    fogNear: 75,
-    fogFar: 210,
-    sunColor: '#fff5e0',
-    sunIntensity: 2.0,
-    sunPos: [38, 56, 26],
-    hemiSky: '#b7e2ff',
-    hemiGround: '#d8c5ae',
-    hemiIntensity: 1.05,
-    ambientIntensity: 0.35,
+    skyTop: '#6db8eb',
+    skyBottom: '#f2e8d8',
+    fogColor: '#dce6ee',
+    fogNear: 82,
+    fogFar: 225,
+    sunColor: '#fff6e3',
+    sunIntensity: 2.65,
+    sunPos: [40, 54, 28],
+    hemiSky: '#cbe4fa',
+    hemiGround: '#b8ae9e',
+    hemiIntensity: 0.9,
+    ambientIntensity: 0.28,
     nightFactor: 0.0,
   },
   sunset: {

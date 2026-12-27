@@ -187,6 +187,8 @@ export class DeliveryBot {
     this.cargoAnim = null;
     this.passengerAnchor = new THREE.Group();
     this.passengerMesh = null;
+    this.hammerAnim = null;
+    this.waterParticles = [];
 
     // Expressive feedback states
     this.blinkTimer = 2.8;
@@ -196,19 +198,48 @@ export class DeliveryBot {
     this.bumpVelocity = new THREE.Vector3();
     this.wobbleTimer = 0;
 
-    // Subtle soft ground shadow ring under robot
+    // Subtle soft ground shadow + warm golden safety halo ring under robot (matching Image 1 & Image 3!)
     const contactShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.88, 24),
+      new THREE.CircleGeometry(0.92, 28),
       new THREE.MeshBasicMaterial({
-        color: '#1b2430',
+        color: '#121821',
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.28,
         depthWrite: false,
       })
     );
     contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.y = 0.025;
+    contactShadow.position.y = 0.022;
     this.root.add(contactShadow);
+
+    const haloRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.08, 1.22, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#ffe39f',
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    haloRing.rotation.x = -Math.PI / 2;
+    haloRing.position.y = 0.028;
+    this.root.add(haloRing);
+
+    // Thin rear safety beacon antenna with glowing red LED tip (Image 3 detail!)
+    const antennaPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.016, 0.85, 6),
+      new THREE.MeshStandardMaterial({ color: '#2b313a', metalness: 0.7, roughness: 0.3 })
+    );
+    antennaPole.position.set(0.32, 1.18, -0.58);
+    this.tiltGroup.add(antennaPole);
+
+    const antennaTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.038, 10, 10),
+      new THREE.MeshStandardMaterial({ color: '#ff4252', emissive: '#ff2e43', emissiveIntensity: 2.2 })
+    );
+    antennaTip.position.set(0.32, 1.62, -0.58);
+    this.tiltGroup.add(antennaTip);
   }
 
   async loadModel(url = '/models/deliverybot2.glb') {
@@ -422,6 +453,100 @@ export class DeliveryBot {
     this.happyTimer = 1.6;
   }
 
+  /**
+   * Opens the top lid/cage and swings a cute 3D Toy Squeaky Hammer (뿅망치) to bonk a thief!
+   */
+  triggerHammerBonk(onImpact = null) {
+    if (this.hammerAnim) return;
+    this.setLidOpen(true);
+
+    const hammer = new THREE.Group();
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 1.5, 8),
+      new THREE.MeshStandardMaterial({ color: '#ffd43b', roughness: 0.4 })
+    );
+    handle.position.y = 0.75;
+    hammer.add(handle);
+
+    const head = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.36, 0.92, 14),
+      new THREE.MeshStandardMaterial({ color: '#ff4757', roughness: 0.35 })
+    );
+    head.rotation.z = Math.PI / 2;
+    head.position.y = 1.55;
+    hammer.add(head);
+
+    // Yellow squeaker caps on both ends of hammer head
+    for (const sx of [-0.47, 0.47]) {
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.08, 12),
+        new THREE.MeshStandardMaterial({ color: '#ffe066', roughness: 0.3 })
+      );
+      cap.rotation.z = Math.PI / 2;
+      cap.position.set(sx, 1.55, 0);
+      hammer.add(cap);
+    }
+
+    hammer.position.set(0, 0.15, -0.45);
+    this.modelScene.add(hammer);
+    this.hammerAnim = { mesh: hammer, elapsed: 0, duration: 0.65, impacted: false, onImpact };
+  }
+
+  /**
+   * Fires a pressurized 3D Water Cannon jet stream + mist droplets forward from the robot!
+   */
+  spawnWaterSpray() {
+    const bp = this.root.position;
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+
+    // High-pressure water cannon core jet
+    const jetGeo = new THREE.CylinderGeometry(0.14, 0.06, 4.2, 8);
+    jetGeo.rotateX(Math.PI / 2);
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0.88,
+    });
+    const jet = new THREE.Mesh(jetGeo, jetMat);
+    jet.position.set(bp.x + fx * 2.8, bp.y + 0.68, bp.z + fz * 2.8);
+    jet.rotation.y = this.heading;
+    this.scene.add(jet);
+    this.waterParticles.push({
+      mesh: jet,
+      mat: jetMat,
+      vel: new THREE.Vector3(fx * 5.0, 0.3, fz * 5.0),
+      life: 0,
+      maxLife: 0.28,
+    });
+
+    // 22 high-velocity water cannon droplets
+    const geo = new THREE.SphereGeometry(0.13, 6, 6);
+    for (let i = 0; i < 22; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#38bdf8' : '#e0f2fe',
+        transparent: true,
+        opacity: 0.92,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(bp.x + fx * 0.95, bp.y + 0.68, bp.z + fz * 0.95);
+      this.scene.add(m);
+      const spread = (Math.random() - 0.5) * 0.26;
+      const spd = 14.5 + Math.random() * 5.5;
+      this.waterParticles.push({
+        mesh: m,
+        mat,
+        vel: new THREE.Vector3(
+          (fx + spread * fz) * spd,
+          1.4 + Math.random() * 1.2,
+          (fz - spread * fx) * spd
+        ),
+        life: 0,
+        maxLife: 0.52 + Math.random() * 0.16,
+      });
+    }
+  }
+
   applyCarBump(pushX, pushZ) {
     if (this.bumpInvuln > 0) return false;
     this.bumpInvuln = 1.6;
@@ -480,11 +605,19 @@ export class DeliveryBot {
     const prevX = this.root.position.x;
     const prevZ = this.root.position.z;
 
-    let nextX = THREE.MathUtils.clamp(prevX + moveX, WORLD.MIN_X, WORLD.MAX_X);
-    let nextZ = THREE.MathUtils.clamp(prevZ + moveZ, WORLD.MIN_Z, WORLD.MAX_Z);
-
-    // Resolve smooth sliding collisions against buildings, subway exits, trees, benches
-    const resolved = this._resolveCollisions(nextX, nextZ);
+    let nextX;
+    let nextZ;
+    let resolved;
+    if (this.world.inUnderground) {
+      nextX = THREE.MathUtils.clamp(prevX + moveX, -26.5, 26.5);
+      nextZ = THREE.MathUtils.clamp(prevZ + moveZ, -6.2, 6.2);
+      resolved = { x: nextX, z: nextZ };
+    } else {
+      nextX = THREE.MathUtils.clamp(prevX + moveX, WORLD.MIN_X, WORLD.MAX_X);
+      nextZ = THREE.MathUtils.clamp(prevZ + moveZ, WORLD.MIN_Z, WORLD.MAX_Z);
+      // Resolve smooth sliding collisions against buildings, subway exits, trees, benches
+      resolved = this._resolveCollisions(nextX, nextZ);
+    }
     this.root.position.x = resolved.x;
     this.root.position.z = resolved.z;
 
@@ -621,6 +754,41 @@ export class DeliveryBot {
     if (this.brightMaterial) {
       const pulse = this.happyTimer > 0 ? 2.4 + Math.sin(elapsed * 14) * 0.6 : 1.35 + Math.sin(elapsed * 2.4) * 0.12;
       this.brightMaterial.emissiveIntensity = pulse;
+    }
+
+    // 7. Toy Hammer Bonk Animation (뿅망치!)
+    if (this.hammerAnim) {
+      const h = this.hammerAnim;
+      h.elapsed += dt;
+      const t = Math.min(1, h.elapsed / h.duration);
+      // Swing forward (+X rotation) then retract
+      const swing = t < 0.5 ? (t / 0.5) * 1.45 : (1 - (t - 0.5) / 0.5) * 1.45;
+      h.mesh.rotation.x = swing;
+      if (t >= 0.45 && !h.impacted) {
+        h.impacted = true;
+        h.onImpact?.();
+      }
+      if (t >= 1) {
+        this.modelScene.remove(h.mesh);
+        this.hammerAnim = null;
+        if (!this.manualLidToggle && !this.isLocked) {
+          this.setLidOpen(false);
+        }
+      }
+    }
+
+    // 8. Water Spray Particles
+    for (let i = this.waterParticles.length - 1; i >= 0; i--) {
+      const wp = this.waterParticles[i];
+      wp.life += dt;
+      wp.vel.y -= 9.5 * dt;
+      wp.mesh.position.addScaledVector(wp.vel, dt);
+      wp.mat.opacity = Math.max(0, 0.9 * (1 - wp.life / wp.maxLife));
+      if (wp.life >= wp.maxLife) {
+        this.scene.remove(wp.mesh);
+        wp.mat.dispose();
+        this.waterParticles.splice(i, 1);
+      }
     }
   }
 
