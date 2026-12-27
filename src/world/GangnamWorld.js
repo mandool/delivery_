@@ -45,9 +45,12 @@ export class GangnamWorld {
     this.petalSystem = null;
     this.skyUniforms = null;
 
+    this.hills = [];
+    this.constructionSite = null;
     this._setupLighting();
     this._buildSkyDome();
     this._buildRoadsAndSidewalks();
+    this._buildHillsAndConstructionSite();
     this._buildSubwayExits();
     this._buildStores();
     this._buildIndoorLobbies();
@@ -974,21 +977,21 @@ export class GangnamWorld {
 
       // Dark stairwell floor recess + Dual Stainless-Steel Escalators (에스컬레이터 — Image 1 & Image 3!)
       const pit = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.08, 4.75), pitMat);
-      pit.position.set(0, 0.08, 0.05);
+      pit.position.set(0, 0.05, 0.05);
       g.add(pit);
 
       // 2 Side-by-side Escalators (Up & Down lanes) with ribbed metallic treads, chrome decks & curved black rubber handrails!
       for (const laneX of [-0.66, 0.66]) {
-        // Sloped escalator tread ramp
-        const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 3.65), treadMat);
-        ramp.position.set(laneX, 0.24, 0.55);
+        // Sloped escalator tread ramp (shifted slightly back & raised to prevent Z-fighting)
+        const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 3.35), treadMat);
+        ramp.position.set(laneX, 0.25, 0.35);
         ramp.rotation.x = 0.22;
         ramp.receiveShadow = true;
         g.add(ramp);
 
         // Top stainless comb landing plate
         const combPlate = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.04, 0.72), chromeMat);
-        combPlate.position.set(laneX, 0.14, 2.38);
+        combPlate.position.set(laneX, 0.145, 2.38);
         g.add(combPlate);
       }
 
@@ -1160,7 +1163,8 @@ export class GangnamWorld {
 
     for (const store of STORES) {
       const g = new THREE.Group();
-      g.position.set(store.buildingPos.x, WORLD.SIDEWALK_Y, store.buildingPos.z);
+      const storeY = this.getGroundHeight(store.buildingPos.x, store.buildingPos.z);
+      g.position.set(store.buildingPos.x, storeY, store.buildingPos.z);
 
       let rotY = 0;
       if (store.facing === 'E') rotY = Math.PI / 2;
@@ -1591,15 +1595,26 @@ export class GangnamWorld {
     const roofMat = new THREE.MeshStandardMaterial({ color: '#9c9e9a', roughness: 0.85 });
     const concreteFinMat = new THREE.MeshStandardMaterial({ color: '#c9c4ba', roughness: 0.72 });
     const darkGraniteMat = new THREE.MeshStandardMaterial({ color: '#393f47', roughness: 0.55, metalness: 0.15 });
-    const retailTex = createRetailPodiumTexture();
-    const retailMat = new THREE.MeshStandardMaterial({
-      map: retailTex,
-      emissive: '#ffffff',
-      emissiveMap: retailTex,
-      emissiveIntensity: 0.22,
-      roughness: 0.45,
+    const retailBrands = [
+      ['글로우 뷰티 · COSMETICS', '스킨랩 · BEAUTY SHOP'],
+      ['TREND POP-UP · 팝업스토어', '한정판 굿즈 · POP-UP'],
+      ['올리브 코스메틱 · 화장품', '아로마 스튜디오 · PERFUME'],
+      ['강남 팝업 · POP-UP', '편의점 · 24H MART'],
+      ['약국 · PHARMACY', 'CONVENIENCE · 편의점'],
+    ];
+    const retailMaterials = retailBrands.map(([b1, b2]) => {
+      const tex = createRetailPodiumTexture(b1, b2);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: '#ffffff',
+        emissiveMap: tex,
+        emissiveIntensity: 0.22,
+        roughness: 0.45,
+      });
+      this.nightEmissiveMaterials.push(mat);
+      return mat;
     });
-    this.nightEmissiveMaterials.push(retailMat);
+    let retailIdx = 0;
     const facadeCache = new Map();
 
     for (const t of towerSpecs) {
@@ -1626,7 +1641,14 @@ export class GangnamWorld {
       // 1F/2F Ground-floor Retail Arcade Podium with 3D stone colonnade pillars!
       const podium = new THREE.Mesh(
         new THREE.BoxGeometry(t.w + 0.3, podiumH, t.d + 0.3),
-        [retailMat, retailMat, darkGraniteMat, darkGraniteMat, retailMat, retailMat]
+        [
+          retailMaterials[retailIdx % retailMaterials.length],
+          retailMaterials[retailIdx % retailMaterials.length],
+          darkGraniteMat,
+          darkGraniteMat,
+          retailMaterials[retailIdx % retailMaterials.length],
+          retailMaterials[(retailIdx++) % retailMaterials.length],
+        ]
       );
       podium.position.set(t.x, WORLD.SIDEWALK_Y + podiumH / 2, t.z);
       podium.castShadow = true;
@@ -1649,6 +1671,33 @@ export class GangnamWorld {
       bldg.castShadow = true;
       bldg.receiveShadow = true;
       this.root.add(bldg);
+
+      // 2nd+ floor corporate office signboards (no retail feel!)
+      if (shaftH > 5) {
+        const corpNames = ['넥스트랩 TECH', '한빛바이오', '세진솔루션', '크리에이티브 랩', '글로벌 파이낸스', '에이펙스 AI'];
+        const corpName = corpNames[(retailIdx + Math.round(Math.abs(t.x))) % corpNames.length];
+        const cCanvas = document.createElement('canvas');
+        cCanvas.width = 256;
+        cCanvas.height = 64;
+        const cctx = cCanvas.getContext('2d');
+        cctx.fillStyle = '#1e293b';
+        cctx.fillRect(0, 0, 256, 64);
+        cctx.strokeStyle = '#94a3b8';
+        cctx.lineWidth = 4;
+        cctx.strokeRect(2, 2, 252, 60);
+        cctx.fillStyle = '#f8fafc';
+        cctx.font = 'bold 26px sans-serif';
+        cctx.textAlign = 'center';
+        cctx.textBaseline = 'middle';
+        cctx.fillText(corpName, 128, 32);
+        const cTex = new THREE.CanvasTexture(cCanvas);
+        const cSign = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.min(t.w * 0.65, 5.2), 1.15, 0.16),
+          new THREE.MeshStandardMaterial({ map: cTex, emissive: '#ffffff', emissiveMap: cTex, emissiveIntensity: 0.35 })
+        );
+        cSign.position.set(t.x, WORLD.SIDEWALK_Y + podiumH + 2.8, t.z + t.d / 2 + 0.1);
+        this.root.add(cSign);
+      }
 
       // 3D Architectural Vertical Pilasters / Mullion Fins on building corners & faces!
       for (const fx of [-t.w / 2, 0, t.w / 2]) {
@@ -2679,5 +2728,320 @@ export class GangnamWorld {
       }
       pos.needsUpdate = true;
     }
+  }
+
+  _buildHillsAndConstructionSite() {
+    // Hills removed per user request; keep flat ground
+    this.hills = [];
+
+    // 1. Landmark Conglomerate Headquarters Tower (대기업 본사 차별화 사옥)
+    const hqX = 142;
+    const hqZ = -124;
+    const hqGroup = new THREE.Group();
+    hqGroup.position.set(hqX, WORLD.SIDEWALK_Y, hqZ);
+
+    // Grand marble podium
+    const podium = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 4.5, 16),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.35, metalness: 0.3 })
+    );
+    podium.position.y = 2.25;
+    podium.castShadow = true;
+    podium.receiveShadow = true;
+    hqGroup.add(podium);
+
+    // Sleek glass curtain-wall skyscraper shaft
+    const glassTower = new THREE.Mesh(
+      new THREE.BoxGeometry(12.2, 34, 12.2),
+      new THREE.MeshPhysicalMaterial({
+        color: '#0f2942',
+        emissive: '#1d4ed8',
+        emissiveIntensity: 0.14,
+        roughness: 0.12,
+        metalness: 0.65,
+        clearcoat: 1.0,
+      })
+    );
+    glassTower.position.y = 21.5;
+    glassTower.castShadow = true;
+    glassTower.receiveShadow = true;
+    hqGroup.add(glassTower);
+
+    // Gold/champagne vertical architectural fins
+    const goldFinMat = new THREE.MeshStandardMaterial({
+      color: '#eab308',
+      emissive: '#ca8a04',
+      emissiveIntensity: 0.25,
+      metalness: 0.85,
+      roughness: 0.22,
+    });
+    for (const fx of [-6.2, 0, 6.2]) {
+      for (const fz of [-6.2, 6.2]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.35, 35, 0.35), goldFinMat);
+        fin.position.set(fx, 21.8, fz);
+        hqGroup.add(fin);
+      }
+    }
+
+    // Rooftop crown & helipad
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(13.0, 1.4, 13.0), goldFinMat);
+    crown.position.y = 39.2;
+    hqGroup.add(crown);
+
+    // Large glowing corporate sign ("G-CORP 본사")
+    const hqCanvas = document.createElement('canvas');
+    hqCanvas.width = 512;
+    hqCanvas.height = 128;
+    const hctx = hqCanvas.getContext('2d');
+    hctx.fillStyle = '#0f172a';
+    hctx.fillRect(0, 0, 512, 128);
+    hctx.strokeStyle = '#facc15';
+    hctx.lineWidth = 8;
+    hctx.strokeRect(4, 4, 504, 120);
+    hctx.fillStyle = '#facc15';
+    hctx.font = 'bold 52px sans-serif';
+    hctx.textAlign = 'center';
+    hctx.textBaseline = 'middle';
+    hctx.fillText('G-CORP', 256, 64);
+    const hqTex = new THREE.CanvasTexture(hqCanvas);
+    const hqSign = new THREE.Mesh(
+      new THREE.BoxGeometry(9.6, 2.4, 0.3),
+      new THREE.MeshStandardMaterial({ map: hqTex, emissive: '#ffffff', emissiveMap: hqTex, emissiveIntensity: 0.45 })
+    );
+    hqSign.position.set(0, 35.5, 6.25);
+    hqGroup.add(hqSign);
+
+    this.scene.add(hqGroup);
+
+    // 2. Construction Site (drop zone for bricks & lumber towing)
+    const cx = 88;
+    const cz = -86;
+    this.constructionSite = { x: cx, z: cz, radius: 4.2 };
+    const siteGroup = new THREE.Group();
+    siteGroup.position.set(cx, WORLD.SIDEWALK_Y, cz);
+
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(8.4, 0.08, 8.4),
+      new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.92 })
+    );
+    pad.position.y = 0.04;
+    pad.receiveShadow = true;
+    siteGroup.add(pad);
+
+    const dropRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.1, 32),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#d97706', emissiveIntensity: 0.35, side: THREE.DoubleSide })
+    );
+    dropRing.rotation.x = -Math.PI / 2;
+    dropRing.position.y = 0.09;
+    siteGroup.add(dropRing);
+
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#e11d48', roughness: 0.45, metalness: 0.55 });
+    for (const [px, pz] of [[-3.5, -3.5], [3.5, -3.5], [-3.5, 3.5]]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.2, 0.28), steelMat);
+      post.position.set(px, 2.1, pz);
+      post.castShadow = true;
+      siteGroup.add(post);
+    }
+    const beam1 = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.26, 0.26), steelMat);
+    beam1.position.set(0, 4.1, -3.5);
+    beam1.castShadow = true;
+    siteGroup.add(beam1);
+    const beam2 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 7.3), steelMat);
+    beam2.position.set(-3.5, 4.1, 0);
+    beam2.castShadow = true;
+    siteGroup.add(beam2);
+
+    const coneMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.55 });
+    const coneBaseMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.8 });
+    for (const [kx, kz] of [[3.6, 3.6], [3.6, -1.2], [-1.2, 3.6]]) {
+      const coneBase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), coneBaseMat);
+      coneBase.position.set(kx, 0.11, kz);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.52, 12), coneMat);
+      cone.position.set(kx, 0.39, kz);
+      cone.castShadow = true;
+      siteGroup.add(coneBase, cone);
+    }
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 256;
+    signCanvas.height = 128;
+    const sctx = signCanvas.getContext('2d');
+    sctx.fillStyle = '#facc15';
+    sctx.fillRect(0, 0, 256, 128);
+    sctx.strokeStyle = '#111827';
+    sctx.lineWidth = 10;
+    sctx.strokeRect(5, 5, 246, 118);
+    sctx.fillStyle = '#111827';
+    sctx.font = 'bold 42px sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText('공사 현장', 128, 64);
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    const signMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 1.1, 0.1),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.5 })
+    );
+    signMesh.position.set(0, 2.7, -3.35);
+    siteGroup.add(signMesh);
+
+    this.constructionSiteGroup = siteGroup;
+    this.scene.add(siteGroup);
+
+    // 3. Urban Park at user-marked minimap zone (x: 132, z: -42) — High-detail plaza park
+    this.parkArea = { x: 132, z: -42, w: 26, d: 22 };
+    const parkGroup = new THREE.Group();
+    parkGroup.position.set(this.parkArea.x, WORLD.SIDEWALK_Y, this.parkArea.z);
+
+    // Procedural grass texture
+    const gCanvas = document.createElement('canvas');
+    gCanvas.width = 256;
+    gCanvas.height = 256;
+    const gctx = gCanvas.getContext('2d');
+    gctx.fillStyle = '#5c8d43';
+    gctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4000; i++) {
+      gctx.fillStyle = i % 2 === 0 ? 'rgba(134, 185, 92, 0.35)' : 'rgba(56, 92, 38, 0.3)';
+      gctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 3);
+    }
+    const grassTex = new THREE.CanvasTexture(gCanvas);
+    grassTex.wrapS = THREE.RepeatWrapping;
+    grassTex.wrapT = THREE.RepeatWrapping;
+    grassTex.repeat.set(6, 6);
+
+    const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.78 });
+    const pathMat = new THREE.MeshStandardMaterial({ color: '#dcd6ca', roughness: 0.85 });
+    const hedgeMat = new THREE.MeshStandardMaterial({ color: '#3b662b', roughness: 0.88 });
+
+    // Cross walking paths
+    const pathH = new THREE.Mesh(new THREE.BoxGeometry(this.parkArea.w, 0.06, 3.2), pathMat);
+    pathH.position.y = 0.03;
+    pathH.receiveShadow = true;
+    const pathV = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, this.parkArea.d), pathMat);
+    pathV.position.y = 0.03;
+    pathV.receiveShadow = true;
+    parkGroup.add(pathH, pathV);
+
+    // 4 Grass quadrants with stone curbs & hedges
+    const quadW = (this.parkArea.w - 3.6) / 2;
+    const quadD = (this.parkArea.d - 3.6) / 2;
+    const qOffsets = [
+      [-quadW / 2 - 1.6, -quadD / 2 - 1.6],
+      [quadW / 2 + 1.6, -quadD / 2 - 1.6],
+      [-quadW / 2 - 1.6, quadD / 2 + 1.6],
+      [quadW / 2 + 1.6, quadD / 2 + 1.6],
+    ];
+    for (const [qx, qz] of qOffsets) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(quadW + 0.36, 0.14, quadD + 0.36), curbMat);
+      curb.position.set(qx, 0.07, qz);
+      curb.receiveShadow = true;
+      curb.castShadow = true;
+      const lawn = new THREE.Mesh(new THREE.BoxGeometry(quadW, 0.16, quadD), grassMat);
+      lawn.position.set(qx, 0.08, qz);
+      lawn.receiveShadow = true;
+      parkGroup.add(curb, lawn);
+
+      // Low hedge border along outer edge
+      const hSignZ = qz < 0 ? -1 : 1;
+      const hedge = new THREE.Mesh(new THREE.BoxGeometry(quadW * 0.72, 0.48, 0.55), hedgeMat);
+      hedge.position.set(qx, 0.38, qz + hSignZ * (quadD / 2 - 0.35));
+      hedge.castShadow = true;
+      hedge.receiveShadow = true;
+      parkGroup.add(hedge);
+    }
+
+    // Central stone fountain + water jet
+    const fountainRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.7, 2.9, 0.55, 28),
+      curbMat
+    );
+    fountainRim.position.y = 0.28;
+    fountainRim.castShadow = true;
+    fountainRim.receiveShadow = true;
+    const fountainWater = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.35, 2.35, 0.44, 28),
+      new THREE.MeshPhysicalMaterial({ color: '#7dd3fc', roughness: 0.08, metalness: 0.1, clearcoat: 1.0 })
+    );
+    fountainWater.position.y = 0.36;
+    const waterJet = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 1.35, 12),
+      new THREE.MeshPhysicalMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.78, roughness: 0.1 })
+    );
+    waterJet.position.y = 1.05;
+    parkGroup.add(fountainRim, fountainWater, waterJet);
+
+    // Park benches & trash bins along paths
+    const woodBenchMat = new THREE.MeshStandardMaterial({ color: '#a16207', roughness: 0.75 });
+    for (const [bx, bz, rot] of [[-5.5, -1.9, 0], [5.5, 1.9, Math.PI]]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.38, 0.65), woodBenchMat);
+      bench.position.set(bx, 0.25, bz);
+      bench.rotation.y = rot;
+      bench.castShadow = true;
+      parkGroup.add(bench);
+      const bin = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.65, 0.4), curbMat);
+      bin.position.set(bx + 1.4, 0.33, bz);
+      bin.castShadow = true;
+      parkGroup.add(bin);
+    }
+
+    // Detailed park trees with stone tree-pit rings & layered foliage
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4c35', roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#4c8c3a', roughness: 0.82 });
+    const leafLightMat = new THREE.MeshStandardMaterial({ color: '#68a84c', roughness: 0.8 });
+    for (const [tx, tz] of [[-8.5, -6.5], [8.5, -6.5], [-8.5, 6.5], [8.5, 6.5], [-5.2, 5.2], [5.5, -5.2]]) {
+      const pitRing = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.92, 0.12, 16), curbMat);
+      pitRing.position.set(tx, 0.16, tz);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.2, 8), trunkMat);
+      trunk.position.set(tx, 1.1, tz);
+      trunk.castShadow = true;
+      const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafMat);
+      c1.position.set(tx, 2.8, tz);
+      c1.castShadow = true;
+      const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 1), leafLightMat);
+      c2.position.set(tx + 0.45, 3.25, tz - 0.3);
+      c2.castShadow = true;
+      parkGroup.add(pitRing, trunk, c1, c2);
+    }
+
+    // Bollard lights around fountain
+    const bollardMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.5 });
+    for (const [lx, lz] of [[-2.4, -2.4], [2.4, -2.4], [-2.4, 2.4], [2.4, 2.4]]) {
+      const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.65, 10), bollardMat);
+      bol.position.set(lx, 0.33, lz);
+      bol.castShadow = true;
+      parkGroup.add(bol);
+    }
+
+    this.scene.add(parkGroup);
+  }
+
+  getGroundHeight(x, z) {
+    if (this.inUnderground) return -20;
+    let y = WORLD.SIDEWALK_Y;
+    for (const hill of this.hills) {
+      const dist = Math.hypot(x - hill.x, z - hill.z);
+      if (dist < hill.radius) {
+        const r = dist / hill.radius;
+        const s = Math.cos(r * Math.PI * 0.5);
+        y = Math.max(y, WORLD.SIDEWALK_Y + s * s * hill.height);
+      }
+    }
+    return y;
+  }
+
+  getGroundTilt(x, z, heading) {
+    const eps = 0.45;
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    const rx = Math.cos(heading);
+    const rz = -Math.sin(heading);
+    const hFront = this.getGroundHeight(x + fx * eps, z + fz * eps);
+    const hBack = this.getGroundHeight(x - fx * eps, z - fz * eps);
+    const hRight = this.getGroundHeight(x + rx * eps, z + rz * eps);
+    const hLeft = this.getGroundHeight(x - rx * eps, z - rz * eps);
+    const pitch = Math.atan2(hBack - hFront, eps * 2);
+    const roll = Math.atan2(hRight - hLeft, eps * 2);
+    return { pitch, roll };
   }
 }

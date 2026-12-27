@@ -36,6 +36,12 @@
           <span>⚡ 에너지 10칸 & 안전운행</span>
         </div>
 
+        <div class="mode-selector">
+          <button class="mode-btn active" data-mode="free">🌿 자유 힐링</button>
+          <button class="mode-btn" data-mode="cpu">🤖 3분 CPU 대결</button>
+          <button class="mode-btn" data-mode="online">🌐 3분 온라인 대결</button>
+        </div>
+
         <button id="start-btn" class="primary-btn">배달 시작하기</button>
         <div id="loading-status" class="loading-status">deliverybot2.glb 불러오는 중...</div>
       </div>
@@ -72,8 +78,14 @@
         </div>
       </div>
 
-      <!-- Top Center: Live Crosswalk Signal & Cozy Notifications -->
+      <!-- Top Center: 3-Min Battle Scoreboard + Crosswalk Signal + Notifications -->
       <div class="top-center-stack">
+        <div id="battle-bar" class="panel battle-bar hidden">
+          <span class="battle-side me">🤖 나 <strong id="battle-my">0</strong></span>
+          <span id="battle-timer" class="battle-timer">03:00</span>
+          <span class="battle-side rival"><strong id="battle-rival">0</strong> <span id="battle-rival-label">CPU</span></span>
+        </div>
+
         <div id="crosswalk-banner" class="crosswalk-banner hidden">
           <span id="cw-dot" class="cw-dot green"></span>
           <span id="cw-text">보행자 초록불 · 안전하게 건너세요!</span>
@@ -227,6 +239,21 @@
           <div><strong id="go-points">0 ★</strong><span>획득 포인트</span></div>
         </div>
         <button id="restart-btn" class="primary-btn">다시 시작하기</button>
+      </div>
+    </div>
+
+    <!-- 3-Minute Battle Result Modal -->
+    <div id="battle-result-overlay" class="modal-backdrop hidden">
+      <div class="modal-card gameover-card">
+        <div id="br-emoji" class="gameover-emoji">🏆</div>
+        <h2 id="br-title" style="color:#16b87b">VICTORY!</h2>
+        <p id="br-sub" class="modal-sub">3분 배달 대결이 종료되었어요!</p>
+        <div class="gameover-stats">
+          <div><strong id="br-my">0</strong><span>내 배달</span></div>
+          <div><strong id="br-rival">0</strong><span>상대 배달</span></div>
+          <div><strong id="br-points">0 ★</strong><span>획득 포인트</span></div>
+        </div>
+        <button id="br-restart-btn" class="primary-btn">다시 대결하기</button>
       </div>
     </div>
 

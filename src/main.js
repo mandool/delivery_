@@ -7,6 +7,8 @@ import { TrafficSystem } from './systems/TrafficSystem.js';
 import { DeliveryBot } from './entities/DeliveryBot.js';
 import { DeliveryManager } from './systems/DeliveryManager.js';
 import { EventManager } from './systems/EventManager.js';
+import { BattleManager } from './systems/BattleManager.js';
+import { ImpactFX } from './systems/ImpactFX.js';
 import { SoundManager } from './systems/SoundManager.js';
 import { Minimap } from './ui/Minimap.js';
 
@@ -36,6 +38,19 @@ const offerItem = document.getElementById('offer-item');
 const offerRoute = document.getElementById('offer-route');
 const btnOfferAccept = document.getElementById('btn-offer-accept');
 const btnOfferDecline = document.getElementById('btn-offer-decline');
+const battleBar = document.getElementById('battle-bar');
+const battleMy = document.getElementById('battle-my');
+const battleTimer = document.getElementById('battle-timer');
+const battleRival = document.getElementById('battle-rival');
+const battleRivalLabel = document.getElementById('battle-rival-label');
+const battleResultOverlay = document.getElementById('battle-result-overlay');
+const brEmoji = document.getElementById('br-emoji');
+const brTitle = document.getElementById('br-title');
+const brSub = document.getElementById('br-sub');
+const brMy = document.getElementById('br-my');
+const brRival = document.getElementById('br-rival');
+const brPoints = document.getElementById('br-points');
+const brRestartBtn = document.getElementById('br-restart-btn');
 const taxiOfferCard = document.getElementById('taxi-offer-card');
 const taxiOfferFare = document.getElementById('taxi-offer-fare');
 const taxiOfferTitle = document.getElementById('taxi-offer-title');
@@ -94,6 +109,7 @@ const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerH
 const sound = new SoundManager();
 const world = new GangnamWorld(scene);
 const bot = new DeliveryBot(scene, world);
+const impactFX = new ImpactFX(scene, camera);
 const minimap = new Minimap(minimapCanvas);
 
 let toastTimeout = null;
@@ -178,18 +194,27 @@ const traffic = new TrafficSystem(scene, world, {
     sound.playSoftHorn();
     showToast('빵빵! 차가 지나가고 있어요, 잠시 조심해요 🚗', 'warn');
   },
-  onRobotBump: (pushX, pushZ) => {
+  getRobotSpeed: () => bot.speed,
+  onRobotBump: (pushX, pushZ, _v, damage = 1) => {
     if (!gameStarted || gameOver) return;
-    const triggered = bot.applyCarBump(pushX, pushZ);
-    if (triggered) {
+    const triggered = bot.applyCarBump(pushX, pushZ, damage);
+    if (triggered && damage > 0) {
       sound.playBump();
+      impactFX.triggerImpact(bot.getPosition(), {
+        damageText: `-${damage}`,
+        color: '#ff4757',
+        shake: 0.22 + damage * 0.1,
+        zoom: -2.4 - damage * 0.9,
+      });
+      impactFX.flashGroup(bot.root);
+      impactFX.spawnAfterimage(bot.root, '#ff6b81');
       delivery?.notifyCarBump();
       statStreak.textContent = '0';
       renderEnergyUI();
       if (bot.energy <= 0) {
         triggerGameOver();
       } else {
-        showToast(`앗! 에너지가 깎였어요 (${bot.energy}/${bot.maxEnergy}) 조심하세요!`, 'warn');
+        showToast(`앗! 충돌 강도 -${damage} 에너지 (${bot.energy}/${bot.maxEnergy})`, 'warn');
       }
     }
   },
@@ -266,6 +291,9 @@ const eventManager = new EventManager(scene, world, bot, delivery, sound, {
     }
   },
   onThiefHit: () => {
+    impactFX.triggerImpact(bot.getPosition(), { damageText: '-1', color: '#ff4757' });
+    impactFX.flashGroup(bot.root);
+    impactFX.spawnAfterimage(bot.root, '#ff6b81');
     renderEnergyUI();
     if (bot.energy <= 0) {
       triggerGameOver();
@@ -273,11 +301,68 @@ const eventManager = new EventManager(scene, world, bot, delivery, sound, {
       showToast(`🦹 도둑의 반격! 에너지가 깎였어요 (${bot.energy}/${bot.maxEnergy})`, 'warn');
     }
   },
+  onThiefDamaged: (thiefGroup) => {
+    impactFX.triggerImpact(thiefGroup.position, { damageText: '-1!', color: '#ffd32a', shake: 0.22, zoom: -2.4 });
+    impactFX.flashGroup(thiefGroup);
+    impactFX.spawnAfterimage(thiefGroup, '#ffd32a');
+  },
   onEnergyChange: () => {
     renderEnergyUI();
   },
 });
 delivery.eventManager = eventManager;
+
+let selectedMode = 'free';
+document.querySelectorAll('.mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedMode = btn.dataset.mode;
+  });
+});
+
+function renderBattleUI(st) {
+  if (!st || !st.active) {
+    battleBar?.classList.add('hidden');
+    return;
+  }
+  battleBar.classList.remove('hidden');
+  battleMy.textContent = String(st.myScore);
+  battleRival.textContent = String(st.rivalScore);
+  battleRivalLabel.textContent = st.mode === 'online' ? '온라인' : 'CPU';
+  const m = Math.floor(st.timeLeft / 60);
+  const s = Math.floor(st.timeLeft % 60);
+  battleTimer.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const battleManager = new BattleManager(scene, world, bot, delivery, sound, {
+  onBattleUpdate: (st) => renderBattleUI(st),
+  onBattleFinish: (st) => {
+    bot.isLocked = true;
+    const win = st.myScore > st.rivalScore;
+    const draw = st.myScore === st.rivalScore;
+    brEmoji.textContent = win ? '🏆' : draw ? '🤝' : '😅';
+    brTitle.textContent = win ? 'VICTORY!' : draw ? 'DRAW!' : 'DEFEAT!';
+    brTitle.style.color = win ? '#16b87b' : draw ? '#f59e0b' : '#e84556';
+    brSub.textContent = win ? '3분 배달 대결에서 승리했어요!' : draw ? '아슬아슬한 무승부!' : '다음엔 더 빠르게 배달해보세요!';
+    brMy.textContent = String(st.myScore);
+    brRival.textContent = String(st.rivalScore);
+    brPoints.textContent = `${delivery.points} ★`;
+    battleResultOverlay.classList.remove('hidden');
+  },
+});
+
+delivery.battleManager = battleManager;
+
+brRestartBtn?.addEventListener('click', () => {
+  battleResultOverlay.classList.add('hidden');
+  bot.reset();
+  delivery.reset();
+  eventManager.reset();
+  battleManager.startMode(selectedMode);
+  renderEnergyUI();
+  updateOrderUI(delivery.getHudSnapshot());
+});
 
 function updateOrderUI(snap) {
   if (!snap) return;
@@ -594,7 +679,13 @@ function startGame() {
   hud.classList.remove('hidden');
   renderEnergyUI();
   updateOrderUI(delivery.getHudSnapshot());
-  showToast('강남·역삼·신논현·언주 시작! 주문 수락(F) & 일본인 관광객 길 안내 🇯🇵', 'mint');
+  battleManager.startMode(selectedMode);
+  showToast(
+    selectedMode === 'free'
+      ? '강남·역삼·신논현·언주 시작! 주문 수락(F) & 일본인 관광객 길 안내 🇯🇵'
+      : `⏱️ 3분 ${selectedMode === 'online' ? '온라인' : 'CPU'} 배달 대결 시작!`,
+    'mint'
+  );
 }
 
 startBtn.addEventListener('click', startGame);
@@ -630,8 +721,10 @@ let uiSyncAccum = 0;
 
 function animate() {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
+  const inHitStop = impactFX.update(rawDt);
+  const dt = inHitStop ? 0 : rawDt;
 
   // Gather camera-relative movement vector
   const moveInput = new THREE.Vector3();
@@ -663,6 +756,15 @@ function animate() {
 
   const isBoosting = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchDirs.boost;
 
+  // Spawn subtle afterimage trail when boosting or knocked back
+  if (gameStarted && !inHitStop && (isBoosting || bot.bumpVelocity.lengthSq() > 4)) {
+    bot.afterimageTimer -= dt;
+    if (bot.afterimageTimer <= 0) {
+      bot.afterimageTimer = 0.07;
+      impactFX.spawnAfterimage(bot.root, isBoosting ? '#34f5a7' : '#ff6b81');
+    }
+  }
+
   // Update simulation systems
   world.update(dt, elapsed);
   bot.update(dt, elapsed, gameOver ? new THREE.Vector3() : moveInput, isBoosting && !gameOver);
@@ -671,6 +773,7 @@ function animate() {
   if (gameStarted && !gameOver) {
     delivery.update(dt, elapsed);
     eventManager.update(dt, elapsed);
+    battleManager.update(dt, elapsed);
   }
 
   // Update Camera (Scenic title orbit OR smooth follow with hero lid-open close-up!)
@@ -768,6 +871,7 @@ function animate() {
     }
 
     minimap.render(bot, traffic, delivery, elapsed);
+    renderBattleUI(battleManager.getHudState());
   }
 
   renderer.render(scene, camera);

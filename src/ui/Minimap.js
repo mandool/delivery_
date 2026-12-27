@@ -225,6 +225,49 @@ export class Minimap {
         const fp = em.activeFire.store.buildingPos;
         ctx.fillText('🔥', this._toX(fp.x), this._toY(fp.z));
       }
+      if (this.world?.parkArea) {
+        const p = this.world.parkArea;
+        const px = this._toX(p.x - p.w / 2);
+        const py = this._toY(p.z - p.d / 2);
+        const pw = this._toX(p.x + p.w / 2) - px;
+        const ph = this._toY(p.z + p.d / 2) - py;
+        ctx.fillStyle = 'rgba(116, 184, 87, 0.35)';
+        ctx.fillRect(px, py, pw, ph);
+        ctx.fillText('🌳', this._toX(p.x), this._toY(p.z));
+      }
+      if (this.world?.constructionSite) {
+        const cs = this.world.constructionSite;
+        ctx.fillText('🏗️', this._toX(cs.x), this._toY(cs.z));
+      }
+      if (em.cargoItems) {
+        for (const c of em.cargoItems) {
+          const icon = c.type === 'bricks' ? '🧱' : '🪵';
+          ctx.fillText(icon, this._toX(c.group.position.x), this._toY(c.group.position.z));
+        }
+      }
+    }
+
+    // Rival Bot Marker (CPU red / Online blue) on Minimap during 3-min Battle Mode!
+    if (delivery.battleManager && delivery.battleManager.mode !== 'free') {
+      const bm = delivery.battleManager;
+      const rvx = this._toX(bm.rivalPos.x);
+      const rvy = this._toY(bm.rivalPos.z);
+      const rColor = bm.mode === 'online' ? '#3b82f6' : '#ef4444';
+      ctx.save();
+      ctx.translate(rvx, rvy);
+      ctx.rotate(-bm.rivalHeading + Math.PI);
+      ctx.fillStyle = '#141b24';
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rColor;
+      ctx.beginPath();
+      ctx.moveTo(0, -6.0);
+      ctx.lineTo(-3.6, 3.6);
+      ctx.lineTo(3.6, 3.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     // Robot marker with heading arrow

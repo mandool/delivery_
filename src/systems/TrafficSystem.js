@@ -940,46 +940,42 @@ export class TrafficSystem {
         }
       }
 
-      // 3. Robot proximity detection & polite Seoul braking + gentle honk
+      // 3. Robot proximity detection: honk warning & full-speed collision (cars do NOT stop for robot!)
       if (robotPos) {
         const rx = robotPos.x - v.x;
         const rz = robotPos.z - v.z;
-        const along = rx * lane.vx + rz * lane.vz; // + ahead of vehicle center
+        const along = rx * lane.vx + rz * lane.vz;
         const lateral = Math.abs(rx * lane.vz - rz * lane.vx);
         const halfL = v.length / 2;
         const halfW = v.width / 2;
 
-        // Ahead of front bumper within braking sightline
         const distAhead = along - halfL;
-        if (lateral < halfW + robotRadius + 0.55 && distAhead > -0.3 && distAhead < 10.0) {
-          if (distAhead < 2.2) {
-            targetSpeed = 0;
-          } else {
-            targetSpeed = Math.min(targetSpeed, (distAhead - 2.0) * 0.9);
-          }
-          v.braking = true;
-
-          if (v.speed > 1.8 && distAhead < 7.2 && this._honkCooldown <= 0) {
+        if (lateral < halfW + robotRadius + 0.55 && distAhead > 0 && distAhead < 8.5) {
+          if (v.speed > 2.5 && this._honkCooldown <= 0) {
             this._honkCooldown = 1.6;
             v.honkTimer = 1.0;
             this.callbacks.onHonk?.(v);
           }
         }
 
-        // Physical overlap check -> gentle healing nudge so robot never gets pinned!
+        // Physical overlap check -> speed-based impact damage
         if (
           Math.abs(along) < halfL + robotRadius * 0.85 &&
           lateral < halfW + robotRadius * 0.85
         ) {
-          // Push laterally out of the lane (toward closer sidewalk) or forward
           let pushX = rx;
           let pushZ = rz;
           const len = Math.hypot(pushX, pushZ) || 1;
           pushX /= len;
           pushZ /= len;
-          v.speed = Math.min(v.speed, 0.5);
-          v.braking = true;
-          this.callbacks.onRobotBump?.(pushX, pushZ, v);
+
+          const relSpeed = v.speed + (this.callbacks.getRobotSpeed?.() || 0);
+          let damage = 0;
+          if (relSpeed >= 15.0) damage = 3;
+          else if (relSpeed >= 10.0) damage = 2;
+          else if (relSpeed >= 4.5) damage = 1;
+
+          this.callbacks.onRobotBump?.(pushX, pushZ, v, damage);
         }
       }
 

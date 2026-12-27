@@ -197,6 +197,9 @@ export class DeliveryBot {
     this.bumpInvuln = 0;
     this.bumpVelocity = new THREE.Vector3();
     this.wobbleTimer = 0;
+    this.squashVel = 0;
+    this.squashY = 1.0;
+    this.afterimageTimer = 0;
 
     // Subtle soft ground shadow + warm golden safety halo ring under robot (matching Image 1 & Image 3!)
     const contactShadow = new THREE.Mesh(
@@ -285,10 +288,15 @@ export class DeliveryBot {
       this.lidClosedPos.copy(this.lidNode.position);
     }
 
-    // 2. Grab the smiling eyes node ('Circle')
+    // 2. Grab the smiling eyes node ('Circle') and create 2 extra expressions:
+    //    - 'wide' (Image 1: O O surprised/alert rings)
+    //    - 'angry' (Image 2: > < fierce combat/accident eyes)
     this.eyeNode = this.modelScene.getObjectByName('Circle');
+    this.eyeMode = 'smile'; // 'smile' | 'wide' | 'angry'
+    this.eyeOverrideTimer = 0;
     if (this.eyeNode) {
       this.eyeBaseScale.copy(this.eyeNode.scale);
+      this._buildExtraEyes();
     }
 
     // 3. Re-pivot front & rear wheel meshes ('Cylinder.002', 'Cylinder.004') around their exact axle centers
@@ -449,6 +457,45 @@ export class DeliveryBot {
     }
   }
 
+  _buildExtraEyes() {
+    const eyeMat = this.brightMaterial || new THREE.MeshStandardMaterial({
+      color: '#a8ffcf',
+      emissive: '#36f59a',
+      emissiveIntensity: 1.4,
+    });
+
+    // Expression 1: O O Wide Alert Rings (Image 1)
+    this.wideEyeGroup = new THREE.Group();
+    const ringGeo = new THREE.TorusGeometry(0.16, 0.045, 8, 20);
+    for (const ex of [-0.32, 0.32]) {
+      const r = new THREE.Mesh(ringGeo, eyeMat);
+      r.position.set(ex, 0.31, 0.99);
+      this.wideEyeGroup.add(r);
+    }
+    this.wideEyeGroup.visible = false;
+    this.modelScene.add(this.wideEyeGroup);
+
+    // Expression 2: Angry / Fierce Slanted Semi-Circle Eyes (Image 2)
+    this.angryEyeGroup = new THREE.Group();
+    const semiGeo = new THREE.CircleGeometry(0.18, 16, Math.PI, Math.PI);
+    for (const [ex, rotZ] of [[-0.32, -0.36], [0.32, 0.36]]) {
+      const s = new THREE.Mesh(semiGeo, eyeMat);
+      s.position.set(ex, 0.31, 0.99);
+      s.rotation.z = rotZ;
+      this.angryEyeGroup.add(s);
+    }
+    this.angryEyeGroup.visible = false;
+    this.modelScene.add(this.angryEyeGroup);
+  }
+
+  setEyeExpression(mode, duration = 0) {
+    this.eyeMode = mode;
+    if (duration > 0) this.eyeOverrideTimer = duration;
+    if (this.eyeNode) this.eyeNode.visible = mode === 'smile';
+    if (this.wideEyeGroup) this.wideEyeGroup.visible = mode === 'wide';
+    if (this.angryEyeGroup) this.angryEyeGroup.visible = mode === 'angry';
+  }
+
   triggerHappy() {
     this.happyTimer = 1.6;
   }
@@ -547,299 +594,321 @@ export class DeliveryBot {
     }
   }
 
-  applyCarBump(pushX, pushZ) {
+  applyCarBump(pushX, pushZ, damage = 1) {
     if (this.bumpInvuln > 0) return false;
-    this.bumpInvuln = 1.6;
-    this.wobbleTimer = 0.9;
-    this.bumpVelocity.set(pushX * 8.5, 0, pushZ * 8.5);
-    this.energy = Math.max(0, this.energy - 1);
-    return true;
-  }
-
-  reset() {
-    this.clearCargo();
-    this.dismountPassenger();
-    this.energy = this.maxEnergy;
-    this.isLocked = false;
-    this.lidOpenAmount = 0;
-    this.lidTargetOpen = 0;
-    this.manualLidToggle = false;
-    this.bumpInvuln = 0;
-    this.bumpVelocity.set(0, 0, 0);
-    this.velocity.set(0, 0, 0);
-    this.root.position.set(-15.2, WORLD.SIDEWALK_Y, -18.5);
-    this.heading = Math.PI * 0.22;
-    this.root.rotation.y = this.heading;
-  }
-
-  getPosition() {
-    return this.root.position;
-  }
-
-  update(dt, elapsed, inputDir, isBoosting) {
-    this.bumpInvuln = Math.max(0, this.bumpInvuln - dt);
-    this.happyTimer = Math.max(0, this.happyTimer - dt);
-    this.wobbleTimer = Math.max(0, this.wobbleTimer - dt);
-
-    // 1. Movement & Steering
-    const maxSpeed =
-      this.baseMaxSpeed *
-      (1 + this.speedUpgradeBonus) *
-      (isBoosting ? this.boostMultiplier : 1.0);
-
-    const desiredVel = new THREE.Vector3();
-    if (!this.isLocked && inputDir.lengthSq() > 0.001) {
-      desiredVel.copy(inputDir).normalize().multiplyScalar(maxSpeed);
-      // Close manual lid automatically if player drives fast? Keep player freedom, only auto-close on lock!
+    this.bumpInvuln = damage > 0 ? 1.6 : 0.45;
+    this.wobbleTimer = damage > 0 ? 0.9 : 0.35;
+    const knock = damage > 0 ? 9.0 + damage * 2.0 : 4.5;
+    this.bumpVelocity.set(pushX * knock, 0, pushZ * knock);
+    if (damage > 0) {
+        this.squashY = 0.68;
+        this.energy = Math.max(0, this.energy - damage);
+      }
+      return true;
     }
 
-    // Smooth cozy acceleration/braking
-    const lerpRate = desiredVel.lengthSq() > 0.01 ? 8.5 : 10.5;
-    this.velocity.lerp(desiredVel, 1 - Math.exp(-lerpRate * dt));
-
-    // Add bump recovery impulse & decay it quickly
-    const moveX = (this.velocity.x + this.bumpVelocity.x) * dt;
-    const moveZ = (this.velocity.z + this.bumpVelocity.z) * dt;
-    this.bumpVelocity.multiplyScalar(Math.exp(-7.5 * dt));
-
-    const prevX = this.root.position.x;
-    const prevZ = this.root.position.z;
-
-    let nextX;
-    let nextZ;
-    let resolved;
-    if (this.world.inUnderground) {
-      nextX = THREE.MathUtils.clamp(prevX + moveX, -26.5, 26.5);
-      nextZ = THREE.MathUtils.clamp(prevZ + moveZ, -6.2, 6.2);
-      resolved = { x: nextX, z: nextZ };
-    } else {
-      nextX = THREE.MathUtils.clamp(prevX + moveX, WORLD.MIN_X, WORLD.MAX_X);
-      nextZ = THREE.MathUtils.clamp(prevZ + moveZ, WORLD.MIN_Z, WORLD.MAX_Z);
-      // Resolve smooth sliding collisions against buildings, subway exits, trees, benches
-      resolved = this._resolveCollisions(nextX, nextZ);
-    }
-    this.root.position.x = resolved.x;
-    this.root.position.z = resolved.z;
-
-    // Smooth ground height (curb ramp between road & sidewalk)
-    const targetY = this.world.getGroundY(resolved.x, resolved.z);
-    this.root.position.y = THREE.MathUtils.lerp(
-      this.root.position.y,
-      targetY,
-      1 - Math.exp(-16 * dt)
-    );
-
-    // Compute actual ground speed & smooth heading turn
-    const actualDx = resolved.x - prevX;
-    const actualDz = resolved.z - prevZ;
-    const actualDist = Math.hypot(actualDx, actualDz);
-    this.speed = actualDist / Math.max(dt, 0.0001);
-
-    let turnDelta = 0;
-    if (!this.isLocked && this.velocity.lengthSq() > 0.15) {
-      const targetHeading = Math.atan2(this.velocity.x, this.velocity.z);
-      let diff = targetHeading - this.heading;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      turnDelta = diff;
-      this.heading += diff * (1 - Math.exp(-11.5 * dt));
+    reset() {
+      this.clearCargo();
+      this.dismountPassenger();
+      this.energy = this.maxEnergy;
+      this.isLocked = false;
+      this.lidOpenAmount = 0;
+      this.lidTargetOpen = 0;
+      this.manualLidToggle = false;
+      this.bumpInvuln = 0;
+      this.bumpVelocity.set(0, 0, 0);
+      this.velocity.set(0, 0, 0);
+      this.root.position.set(-15.2, WORLD.SIDEWALK_Y, -18.5);
+      this.heading = Math.PI * 0.22;
       this.root.rotation.y = this.heading;
     }
 
-    // 2. Spin wheels accurately proportionally to distance traveled
-    const wheelRadiusWorld = 0.458 * this.modelScale;
-    const wheelDeltaAngle = actualDist / wheelRadiusWorld;
-    for (const pivot of this.wheelPivots) {
-      pivot.rotation.x += wheelDeltaAngle;
+    getPosition() {
+      return this.root.position;
     }
 
-    // 3. Cute body tilt, micro-suspension bounce, happy hop, and bump wobble
-    const speedRatio = Math.min(this.speed / this.baseMaxSpeed, 1.4);
-    const targetPitch = speedRatio * 0.045;
-    const targetRoll = THREE.MathUtils.clamp(-turnDelta * 0.18, -0.14, 0.14);
+    update(dt, elapsed, inputDir, isBoosting) {
+      this.bumpInvuln = Math.max(0, this.bumpInvuln - dt);
+      this.happyTimer = Math.max(0, this.happyTimer - dt);
+      this.wobbleTimer = Math.max(0, this.wobbleTimer - dt);
 
-    let wobbleRoll = 0;
-    let bounceY = Math.sin(elapsed * 14) * 0.012 * speedRatio;
-    if (this.wobbleTimer > 0) {
-      wobbleRoll = Math.sin(elapsed * 26) * 0.2 * (this.wobbleTimer / 0.9);
-      bounceY += Math.abs(Math.sin(elapsed * 14)) * 0.12 * (this.wobbleTimer / 0.9);
-    } else if (this.happyTimer > 0) {
-      bounceY += Math.abs(Math.sin(elapsed * 11)) * 0.16 * Math.min(1, this.happyTimer);
-    }
+      // 1. Movement & Steering
+      const maxSpeed =
+        this.baseMaxSpeed *
+        (1 + this.speedUpgradeBonus) *
+        (isBoosting ? this.boostMultiplier : 1.0);
 
-    this.tiltGroup.rotation.x = THREE.MathUtils.lerp(this.tiltGroup.rotation.x, targetPitch, 1 - Math.exp(-10 * dt));
-    this.tiltGroup.rotation.z = THREE.MathUtils.lerp(this.tiltGroup.rotation.z, targetRoll + wobbleRoll, 1 - Math.exp(-10 * dt));
-    this.tiltGroup.position.y = bounceY;
-
-    // 4. Smooth Top Lid Sliding Animation (slides cleanly backward along -Z like Image 2!)
-    const lidRate = 2.6 * (1 + this.lidSpeedBonus);
-    if (this.lidOpenAmount < this.lidTargetOpen) {
-      this.lidOpenAmount = Math.min(this.lidTargetOpen, this.lidOpenAmount + lidRate * dt);
-    } else if (this.lidOpenAmount > this.lidTargetOpen) {
-      this.lidOpenAmount = Math.max(this.lidTargetOpen, this.lidOpenAmount - lidRate * dt);
-    }
-
-    if (this.lidNode) {
-      const eased = easeInOutCubic(this.lidOpenAmount);
-      // Slide backward (-Z in GLB local coordinates) by 2.88 units so the front/center hollow bay opens cleanly!
-      this.lidNode.position.z = this.lidClosedPos.z - eased * 2.88;
-      // Micro vertical rail lift so the lid glides crisply above the body rim with zero z-fighting
-      this.lidNode.position.y = this.lidClosedPos.y + Math.sin(eased * Math.PI) * 0.03 + eased * 0.016;
-      // Move riding taxi passenger along with the sliding lid gently!
-      if (this.passengerMesh) {
-        this.passengerAnchor.position.z = -0.68 - eased * 2.88;
-        this.passengerAnchor.position.y = 1.02 + Math.sin(eased * Math.PI) * 0.04;
-      }
-    }
-
-    if (this.bayLight) {
-      this.bayLight.intensity = this.lidOpenAmount * 2.4;
-    }
-
-    // 5. Update Cargo Drop-in / Lift-out Animation
-    if (this.cargoAnim) {
-      const a = this.cargoAnim;
-      a.elapsed += dt;
-      const t = Math.min(1, a.elapsed / a.duration);
-      const et = easeOutCubic(t);
-
-      // Keep bay world target synced if loading
-      if (a.mode === 'loading') {
-        this.cargoBayAnchor.getWorldPosition(a.endPos);
+      const desiredVel = new THREE.Vector3();
+      if (!this.isLocked && inputDir.lengthSq() > 0.001) {
+        desiredVel.copy(inputDir).normalize().multiplyScalar(maxSpeed);
+        // Close manual lid automatically if player drives fast? Keep player freedom, only auto-close on lock!
       }
 
-      const arcH = 1.65;
-      a.mesh.position.lerpVectors(a.startPos, a.endPos, et);
-      a.mesh.position.y += Math.sin(t * Math.PI) * arcH;
-      a.mesh.rotation.y = et * Math.PI * 2;
+      // Smooth cozy acceleration/braking
+      const lerpRate = desiredVel.lengthSq() > 0.01 ? 8.5 : 10.5;
+      this.velocity.lerp(desiredVel, 1 - Math.exp(-lerpRate * dt));
 
-      if (a.mode === 'unloading') {
-        const s = this.modelScale * 0.72 * (1 - t * 0.25);
-        a.mesh.scale.setScalar(s);
+      // Add bump recovery impulse & decay it quickly
+      const moveX = (this.velocity.x + this.bumpVelocity.x) * dt;
+      const moveZ = (this.velocity.z + this.bumpVelocity.z) * dt;
+      this.bumpVelocity.multiplyScalar(Math.exp(-7.5 * dt));
+
+      const prevX = this.root.position.x;
+      const prevZ = this.root.position.z;
+
+      let nextX;
+      let nextZ;
+      let resolved;
+      if (this.world.inUnderground) {
+        nextX = THREE.MathUtils.clamp(prevX + moveX, -26.5, 26.5);
+        nextZ = THREE.MathUtils.clamp(prevZ + moveZ, -6.2, 6.2);
+        resolved = { x: nextX, z: nextZ };
+      } else {
+        nextX = THREE.MathUtils.clamp(prevX + moveX, WORLD.MIN_X, WORLD.MAX_X);
+        nextZ = THREE.MathUtils.clamp(prevZ + moveZ, WORLD.MIN_Z, WORLD.MAX_Z);
+        // Resolve smooth sliding collisions against buildings, subway exits, trees, benches
+        resolved = this._resolveCollisions(nextX, nextZ);
+      }
+      this.root.position.x = resolved.x;
+      this.root.position.z = resolved.z;
+
+      // Smooth ground height (curb ramp between road & sidewalk)
+      const targetY = this.world.getGroundY(resolved.x, resolved.z);
+      this.root.position.y = THREE.MathUtils.lerp(
+        this.root.position.y,
+        targetY,
+        1 - Math.exp(-16 * dt)
+      );
+
+      // Compute actual ground speed & smooth heading turn
+      const actualDx = resolved.x - prevX;
+      const actualDz = resolved.z - prevZ;
+      const actualDist = Math.hypot(actualDx, actualDz);
+      this.speed = actualDist / Math.max(dt, 0.0001);
+
+      let turnDelta = 0;
+      if (!this.isLocked && this.velocity.lengthSq() > 0.15) {
+        const targetHeading = Math.atan2(this.velocity.x, this.velocity.z);
+        let diff = targetHeading - this.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        turnDelta = diff;
+        this.heading += diff * (1 - Math.exp(-11.5 * dt));
+        this.root.rotation.y = this.heading;
       }
 
-      if (t >= 1) {
-        const cb = a.onComplete;
+      // 2. Spin wheels accurately proportionally to distance traveled
+      const wheelRadiusWorld = 0.458 * this.modelScale;
+      const wheelDeltaAngle = actualDist / wheelRadiusWorld;
+      for (const pivot of this.wheelPivots) {
+        pivot.rotation.x += wheelDeltaAngle;
+      }
+
+      // 3. Cute body tilt, micro-suspension bounce, happy hop, and bump wobble
+      const speedRatio = Math.min(this.speed / this.baseMaxSpeed, 1.4);
+      const targetPitch = speedRatio * 0.045;
+      const targetRoll = THREE.MathUtils.clamp(-turnDelta * 0.18, -0.14, 0.14);
+
+      let wobbleRoll = 0;
+      let bounceY = Math.sin(elapsed * 14) * 0.012 * speedRatio;
+      if (this.wobbleTimer > 0) {
+        wobbleRoll = Math.sin(elapsed * 26) * 0.2 * (this.wobbleTimer / 0.9);
+        bounceY += Math.abs(Math.sin(elapsed * 14)) * 0.12 * (this.wobbleTimer / 0.9);
+      } else if (this.happyTimer > 0) {
+        bounceY += Math.abs(Math.sin(elapsed * 11)) * 0.16 * Math.min(1, this.happyTimer);
+      }
+
+      this.tiltGroup.rotation.x = THREE.MathUtils.lerp(this.tiltGroup.rotation.x, targetPitch, 1 - Math.exp(-10 * dt));
+      this.tiltGroup.rotation.z = THREE.MathUtils.lerp(this.tiltGroup.rotation.z, targetRoll + wobbleRoll, 1 - Math.exp(-10 * dt));
+      this.tiltGroup.position.y = bounceY;
+
+      // Squash & Stretch spring recovery
+      this.squashY = THREE.MathUtils.lerp(this.squashY, 1.0, 1 - Math.exp(-14 * dt));
+      const xzScale = 1 / Math.sqrt(Math.max(0.5, this.squashY));
+      this.tiltGroup.scale.set(xzScale, this.squashY, xzScale);
+
+      // 4. Smooth Top Lid Sliding Animation (slides cleanly backward along -Z like Image 2!)
+      const lidRate = 2.6 * (1 + this.lidSpeedBonus);
+      if (this.lidOpenAmount < this.lidTargetOpen) {
+        this.lidOpenAmount = Math.min(this.lidTargetOpen, this.lidOpenAmount + lidRate * dt);
+      } else if (this.lidOpenAmount > this.lidTargetOpen) {
+        this.lidOpenAmount = Math.max(this.lidTargetOpen, this.lidOpenAmount - lidRate * dt);
+      }
+
+      if (this.lidNode) {
+        const eased = easeInOutCubic(this.lidOpenAmount);
+        // Slide backward (-Z in GLB local coordinates) by 2.88 units so the front/center hollow bay opens cleanly!
+        this.lidNode.position.z = this.lidClosedPos.z - eased * 2.88;
+        // Micro vertical rail lift so the lid glides crisply above the body rim with zero z-fighting
+        this.lidNode.position.y = this.lidClosedPos.y + Math.sin(eased * Math.PI) * 0.03 + eased * 0.016;
+        // Move riding taxi passenger along with the sliding lid gently!
+        if (this.passengerMesh) {
+          this.passengerAnchor.position.z = -0.68 - eased * 2.88;
+          this.passengerAnchor.position.y = 1.02 + Math.sin(eased * Math.PI) * 0.04;
+        }
+      }
+
+      if (this.bayLight) {
+        this.bayLight.intensity = this.lidOpenAmount * 2.4;
+      }
+
+      // 5. Update Cargo Drop-in / Lift-out Animation
+      if (this.cargoAnim) {
+        const a = this.cargoAnim;
+        a.elapsed += dt;
+        const t = Math.min(1, a.elapsed / a.duration);
+        const et = easeOutCubic(t);
+
+        // Keep bay world target synced if loading
         if (a.mode === 'loading') {
-          // Nest cargo cleanly into its assigned slot inside deliverybot2's hollow bay!
-          this.cargoBayAnchor.add(a.mesh);
-          a.mesh.position.copy(this._getCargoSlotOffset(a.slotIndex));
-          a.mesh.rotation.set(0, 0, 0);
-          a.mesh.scale.setScalar(0.72);
-        } else {
-          // Unloading complete -> remove this delivered item
-          this.removeCargo(a.orderId);
+          this.cargoBayAnchor.getWorldPosition(a.endPos);
         }
-        this.cargoAnim = null;
-        cb?.();
-      }
-    }
 
-    // 6. Cute Eye Blink & Happy Glow
-    if (this.eyeNode) {
-      this.blinkTimer -= dt;
-      if (this.blinkTimer <= 0) {
-        this.blinkProgress += dt * 7.5;
-        const squish = 1 - Math.sin(Math.min(1, this.blinkProgress) * Math.PI) * 0.82;
-        // Circle node is rotated +90deg around X in GLB, so local Z is the vertical eye height!
-        this.eyeNode.scale.set(this.eyeBaseScale.x, this.eyeBaseScale.y, this.eyeBaseScale.z * squish);
-        if (this.blinkProgress >= 1) {
-          this.blinkProgress = 0;
-          this.blinkTimer = 3.2 + Math.random() * 2.6;
-          this.eyeNode.scale.copy(this.eyeBaseScale);
+        const arcH = 1.65;
+        a.mesh.position.lerpVectors(a.startPos, a.endPos, et);
+        a.mesh.position.y += Math.sin(t * Math.PI) * arcH;
+        a.mesh.rotation.y = et * Math.PI * 2;
+
+        if (a.mode === 'unloading') {
+          const s = this.modelScale * 0.72 * (1 - t * 0.25);
+          a.mesh.scale.setScalar(s);
         }
-      }
-    }
 
-    if (this.brightMaterial) {
-      const pulse = this.happyTimer > 0 ? 2.4 + Math.sin(elapsed * 14) * 0.6 : 1.35 + Math.sin(elapsed * 2.4) * 0.12;
-      this.brightMaterial.emissiveIntensity = pulse;
-    }
-
-    // 7. Toy Hammer Bonk Animation (뿅망치!)
-    if (this.hammerAnim) {
-      const h = this.hammerAnim;
-      h.elapsed += dt;
-      const t = Math.min(1, h.elapsed / h.duration);
-      // Swing forward (+X rotation) then retract
-      const swing = t < 0.5 ? (t / 0.5) * 1.45 : (1 - (t - 0.5) / 0.5) * 1.45;
-      h.mesh.rotation.x = swing;
-      if (t >= 0.45 && !h.impacted) {
-        h.impacted = true;
-        h.onImpact?.();
-      }
-      if (t >= 1) {
-        this.modelScene.remove(h.mesh);
-        this.hammerAnim = null;
-        if (!this.manualLidToggle && !this.isLocked) {
-          this.setLidOpen(false);
-        }
-      }
-    }
-
-    // 8. Water Spray Particles
-    for (let i = this.waterParticles.length - 1; i >= 0; i--) {
-      const wp = this.waterParticles[i];
-      wp.life += dt;
-      wp.vel.y -= 9.5 * dt;
-      wp.mesh.position.addScaledVector(wp.vel, dt);
-      wp.mat.opacity = Math.max(0, 0.9 * (1 - wp.life / wp.maxLife));
-      if (wp.life >= wp.maxLife) {
-        this.scene.remove(wp.mesh);
-        wp.mat.dispose();
-        this.waterParticles.splice(i, 1);
-      }
-    }
-  }
-
-  _resolveCollisions(x, z) {
-    let rx = x;
-    let rz = z;
-    const r = this.radius;
-
-    // Two iterations for super clean corner sliding
-    for (let iter = 0; iter < 2; iter++) {
-      for (const col of this.world.colliders) {
-        if (col.type === 'circle') {
-          const dx = rx - col.x;
-          const dz = rz - col.z;
-          const distSq = dx * dx + dz * dz;
-          const minD = r + col.r;
-          if (distSq < minD * minD && distSq > 1e-6) {
-            const dist = Math.sqrt(distSq);
-            const push = minD - dist;
-            rx += (dx / dist) * push;
-            rz += (dz / dist) * push;
+        if (t >= 1) {
+          const cb = a.onComplete;
+          if (a.mode === 'loading') {
+            // Nest cargo cleanly into its assigned slot inside deliverybot2's hollow bay!
+            this.cargoBayAnchor.add(a.mesh);
+            a.mesh.position.copy(this._getCargoSlotOffset(a.slotIndex));
+            a.mesh.rotation.set(0, 0, 0);
+            a.mesh.scale.setScalar(0.72);
+          } else {
+            // Unloading complete -> remove this delivered item
+            this.removeCargo(a.orderId);
           }
-        } else if (col.type === 'box') {
-          const closestX = Math.max(col.minX, Math.min(rx, col.maxX));
-          const closestZ = Math.max(col.minZ, Math.min(rz, col.maxZ));
-          const dx = rx - closestX;
-          const dz = rz - closestZ;
-          const distSq = dx * dx + dz * dz;
-          if (distSq < r * r) {
-            if (distSq > 1e-6) {
+          this.cargoAnim = null;
+          cb?.();
+        }
+      }
+
+      // 6. Cute Eye Blink & Context-Aware Eye Expression ('smile' | 'wide' | 'angry')
+      if (this.eyeOverrideTimer > 0) {
+        this.eyeOverrideTimer -= dt;
+        if (this.eyeOverrideTimer <= 0 && this.eyeMode !== 'smile') {
+          this.setEyeExpression('smile');
+        }
+      } else if (this.bumpInvuln > 0.2) {
+        if (this.eyeMode !== 'angry') this.setEyeExpression('angry');
+      } else if (this.lidOpenAmount > 0.25 || isBoosting) {
+        if (this.eyeMode !== 'wide') this.setEyeExpression('wide');
+      } else if (this.eyeMode !== 'smile') {
+        this.setEyeExpression('smile');
+      }
+
+      if (this.eyeNode && this.eyeNode.visible) {
+        this.blinkTimer -= dt;
+        if (this.blinkTimer <= 0) {
+          this.blinkProgress += dt * 7.5;
+          const squish = 1 - Math.sin(Math.min(1, this.blinkProgress) * Math.PI) * 0.82;
+          // Circle node is rotated +90deg around X in GLB, so local Z is the vertical eye height!
+          this.eyeNode.scale.set(this.eyeBaseScale.x, this.eyeBaseScale.y, this.eyeBaseScale.z * squish);
+          if (this.blinkProgress >= 1) {
+            this.blinkProgress = 0;
+            this.blinkTimer = 3.2 + Math.random() * 2.6;
+            this.eyeNode.scale.copy(this.eyeBaseScale);
+          }
+        }
+      }
+
+      if (this.brightMaterial) {
+        const pulse = this.happyTimer > 0 ? 2.4 + Math.sin(elapsed * 14) * 0.6 : 1.35 + Math.sin(elapsed * 2.4) * 0.12;
+        this.brightMaterial.emissiveIntensity = pulse;
+      }
+
+      // 7. Toy Hammer Bonk Animation (뿅망치!)
+      if (this.hammerAnim) {
+        const h = this.hammerAnim;
+        h.elapsed += dt;
+        const t = Math.min(1, h.elapsed / h.duration);
+        // Swing forward (+X rotation) then retract
+        const swing = t < 0.5 ? (t / 0.5) * 1.45 : (1 - (t - 0.5) / 0.5) * 1.45;
+        h.mesh.rotation.x = swing;
+        if (t >= 0.45 && !h.impacted) {
+          h.impacted = true;
+          h.onImpact?.();
+        }
+        if (t >= 1) {
+          this.modelScene.remove(h.mesh);
+          this.hammerAnim = null;
+          if (!this.manualLidToggle && !this.isLocked) {
+            this.setLidOpen(false);
+          }
+        }
+      }
+
+      // 8. Water Spray Particles
+      for (let i = this.waterParticles.length - 1; i >= 0; i--) {
+        const wp = this.waterParticles[i];
+        wp.life += dt;
+        wp.vel.y -= 9.5 * dt;
+        wp.mesh.position.addScaledVector(wp.vel, dt);
+        wp.mat.opacity = Math.max(0, 0.9 * (1 - wp.life / wp.maxLife));
+        if (wp.life >= wp.maxLife) {
+          this.scene.remove(wp.mesh);
+          wp.mat.dispose();
+          this.waterParticles.splice(i, 1);
+        }
+      }
+    }
+
+    _resolveCollisions(x, z) {
+      let rx = x;
+      let rz = z;
+      const r = this.radius;
+
+      // Two iterations for super clean corner sliding
+      for (let iter = 0; iter < 2; iter++) {
+        for (const col of this.world.colliders) {
+          if (col.type === 'circle') {
+            const dx = rx - col.x;
+            const dz = rz - col.z;
+            const distSq = dx * dx + dz * dz;
+            const minD = r + col.r;
+            if (distSq < minD * minD && distSq > 1e-6) {
               const dist = Math.sqrt(distSq);
-              const push = r - dist;
+              const push = minD - dist;
               rx += (dx / dist) * push;
               rz += (dz / dist) * push;
-            } else {
-              // Inside box fallback: push out nearest face
-              const dLeft = Math.abs(rx - col.minX);
-              const dRight = Math.abs(col.maxX - rx);
-              const dTop = Math.abs(rz - col.minZ);
-              const dBottom = Math.abs(col.maxZ - rz);
-              const m = Math.min(dLeft, dRight, dTop, dBottom);
-              if (m === dLeft) rx = col.minX - r;
-              else if (m === dRight) rx = col.maxX + r;
-              else if (m === dTop) rz = col.minZ - r;
-              else rz = col.maxZ + r;
+            }
+          } else if (col.type === 'box') {
+            const closestX = Math.max(col.minX, Math.min(rx, col.maxX));
+            const closestZ = Math.max(col.minZ, Math.min(rz, col.maxZ));
+            const dx = rx - closestX;
+            const dz = rz - closestZ;
+            const distSq = dx * dx + dz * dz;
+            if (distSq < r * r) {
+              if (distSq > 1e-6) {
+                const dist = Math.sqrt(distSq);
+                const push = r - dist;
+                rx += (dx / dist) * push;
+                rz += (dz / dist) * push;
+              } else {
+                // Inside box fallback: push out nearest face
+                const dLeft = Math.abs(rx - col.minX);
+                const dRight = Math.abs(col.maxX - rx);
+                const dTop = Math.abs(rz - col.minZ);
+                const dBottom = Math.abs(col.maxZ - rz);
+                const m = Math.min(dLeft, dRight, dTop, dBottom);
+                if (m === dLeft) rx = col.minX - r;
+                else if (m === dRight) rx = col.maxX + r;
+                else if (m === dTop) rz = col.minZ - r;
+                else rz = col.maxZ + r;
+              }
             }
           }
         }
       }
-    }
 
-    return { x: rx, z: rz };
+      return { x: rx, z: rz };
+    }
   }
-}
