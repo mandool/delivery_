@@ -844,9 +844,69 @@ html {
   overflow: hidden;
 }
 
+.pill-btn.customer-pill {
+  border-color: rgba(30, 230, 138, 0.55);
+  color: #6ee7b7;
+}
+.pill-btn.customer-pill.active {
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  border-color: transparent;
+  color: #05131f;
+}
+.app-focus-btn {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.app-focus-btn.active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+}
+.customer-mode-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(6, 24, 34, 0.92);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid #1ee68a;
+  color: #f8fafc;
+  padding: 8px 16px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.customer-mode-banner button {
+  background: rgba(30, 230, 138, 0.22);
+  border: 1px solid #1ee68a;
+  color: #a7f3d0;
+  border-radius: 99px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+body.customer-only #top-hud,
+body.customer-only #left-panel,
+body.customer-only #btn-mobile-status {
+  display: none !important;
+}
+
 .world-label {
   position: absolute;
-  transform: translate(-50%, -100%);
+  top: 0;
+  left: 0;
+  will-change: transform;
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
@@ -855,7 +915,6 @@ html {
   padding: 4px 9px;
   border-radius: 99px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
-  transition: opacity 0.12s;
 }
 
 .robot-bubble {
@@ -1104,18 +1163,18 @@ html {
 
   .mobile-dock {
     position: fixed;
-    left: 10px;
-    right: 10px;
+    left: 8px;
+    right: 8px;
     bottom: 10px;
     z-index: 38;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 5px;
     background: rgba(12, 18, 30, 0.92);
     backdrop-filter: blur(14px);
     border: 1px solid rgba(148, 163, 184, 0.25);
     border-radius: 16px;
-    padding: 6px;
+    padding: 5px;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
   }
   .mob-btn {

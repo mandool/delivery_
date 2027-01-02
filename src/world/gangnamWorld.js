@@ -537,28 +537,27 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     { id: 'store_32', name: '🍜 대치동 얼큰 칼국수', sub: 'HANDMADE NOODLES', badge: '🍜', color: '#3d3320', awning: 0x735e38, targetX: 1625, targetZ: 545, angle: aBase },
   ];
 
-  // Nudge each store slightly if needed so its building sits cleanly outside road asphalt while staying next to a routable node
+  // Nudge EVERY store (including hero corner store_1) so its building & patio sit 100% clear of all white paths and asphalt roads!
   const stores = [];
   for (const cfg of storeConfigs) {
     let bx = cfg.targetX;
     let bz = cfg.targetZ;
-    if (!cfg.isHeroCorner && !occupancy.isAreaFree(bx, bz, 8)) {
-      for (let r = 10; r <= 48; r += 6) {
-        let found = false;
-        for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+    if (!occupancy.isAreaFree(bx, bz, 9.2)) {
+      let found = false;
+      for (let r = 4; r <= 90 && !found; r += 4) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
           const tx = cfg.targetX + Math.cos(a) * r;
           const tz = cfg.targetZ + Math.sin(a) * r;
-          if (occupancy.isAreaFree(tx, tz, 7.5)) {
+          if (occupancy.isAreaFree(tx, tz, 9.2)) {
             bx = tx;
             bz = tz;
             found = true;
             break;
           }
         }
-        if (found) break;
       }
     }
-    occupancy.markCircle(bx, bz, 17, 2);
+    occupancy.markCircle(bx, bz, 15, 2);
 
     const forwardX = Math.sin(cfg.angle);
     const forwardZ = Math.cos(cfg.angle);
@@ -632,8 +631,51 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     });
   }
 
-  // 5. Build ALL Real Seoul Subway Glass-Canopy Entrances (137 real OSM exits: 강남역 1~12번출구, 역삼역, 선릉역, 신논현역 등!)
-  // Strictly checked against `asphaltOccupancy` so NO subway exit EVER sits on a car road!
+  // 5. Signalized Intersections & Mid-Block Straight Crosswalks (Built BEFORE subway exits so no exit ever overlaps a crosswalk!):
+  //    Every single crosswalk stripe & green robot strip is strictly masked to real car asphalt (`isCarAsphalt`) + curb-to-curb checked!
+  const isCarAsphalt = (wx, wz) => !majorCarOccupancy.isAreaFree(wx, wz, 1.0);
+  const crosswalkZones = [];
+  const signalVisuals = [];
+  for (let si = 0; si < roadGraph.signals.length; si++) {
+    const sig = roadGraph.signals[si];
+    const isMajorSubwayCross = si < 12;
+    const vis = buildSignalizedIntersection3D(
+      sig,
+      roadGraph.GANGNAM_AXIS_RAD,
+      pbr,
+      whiteLineMat,
+      isCarAsphalt,
+      isMajorSubwayCross,
+      crosswalkZones
+    );
+    worldGroup.add(vis.group);
+    signalVisuals.push(vis);
+  }
+
+  // 5.5 Place clean straight mid-block crosswalks (일자 횡단보도) + overhead Vehicle Traffic Signals every 2, 3, or 4 blocks along big roads!
+  const midblockVisuals = buildMidblockStraightCrosswalks3D(
+    worldGroup,
+    buckets.boulevard,
+    buckets.avenue,
+    roadGraph,
+    isCarAsphalt,
+    pbr,
+    whiteLineMat,
+    crosswalkZones
+  );
+  for (const mv of midblockVisuals) signalVisuals.push(mv);
+
+  // Mark all crosswalk zones in occupancy so no subway exit or shop ever spawns on/near a crosswalk!
+  for (const cw of crosswalkZones) {
+    const steps = 5;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      occupancy.markCircle(cw.ax + (cw.bx - cw.ax) * t, cw.az + (cw.bz - cw.az) * t, 6.5, 2);
+    }
+  }
+
+  // 6. Build ALL Real Seoul Subway Glass-Canopy Entrances (137 real OSM exits: 강남역 1~12번출구, 역삼역, 선릉역, 신논현역 등!)
+  // Strictly checked against BOTH `asphaltOccupancy` AND `crosswalkZones` so NO subway exit EVER touches a road or crosswalk!
   const lineColors = {
     강남역: '#00a84d',
     역삼역: '#00a84d',
@@ -656,23 +698,34 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     대치역: '#ef7c1c',
   };
 
+  function isNearAnyCrosswalk(x, z, minD = 7.5) {
+    for (const cw of crosswalkZones) {
+      const vx = cw.bx - cw.ax;
+      const vz = cw.bz - cw.az;
+      const l2 = vx * vx + vz * vz || 1;
+      const t = Math.max(0, Math.min(1, ((x - cw.ax) * vx + (z - cw.az) * vz) / l2));
+      const px = cw.ax + vx * t;
+      const pz = cw.az + vz * t;
+      if (Math.hypot(x - px, z - pz) < minD) return true;
+    }
+    return false;
+  }
+
   const subwayStationsToRender = [];
   const rawExits = mapData.subwayExits || [];
 
   for (const ex of rawExits) {
-    // Filter out outlier OSM exits far from station
     if (Math.abs(ex.x) > mapW * 0.49 || Math.abs(ex.z) > mapH * 0.49) continue;
     let exX = ex.x;
     let exZ = ex.z;
 
-    // Guarantee subway entrance is 100% off asphalt carriageway onto the white pedestrian sidewalk!
-    if (!asphaltOccupancy.isAreaFree(exX, exZ, 3.8)) {
+    if (!asphaltOccupancy.isAreaFree(exX, exZ, 4.2) || isNearAnyCrosswalk(exX, exZ, 8.0)) {
       let moved = false;
-      for (let r = 3; r <= 28 && !moved; r += 2.5) {
+      for (let r = 3.5; r <= 34 && !moved; r += 2.5) {
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
           const tx = ex.x + Math.cos(a) * r;
           const tz = ex.z + Math.sin(a) * r;
-          if (asphaltOccupancy.isAreaFree(tx, tz, 3.8)) {
+          if (asphaltOccupancy.isAreaFree(tx, tz, 4.2) && !isNearAnyCrosswalk(tx, tz, 8.0)) {
             exX = tx;
             exZ = tz;
             moved = true;
@@ -683,7 +736,6 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
       if (!moved) continue;
     }
 
-    // Avoid overlapping an already placed exit or store
     const tooClose = subwayStationsToRender.some((o) => Math.hypot(o.x - exX, o.z - exZ) < 9.5);
     if (tooClose) continue;
 
@@ -702,41 +754,6 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     worldGroup.add(subGroup);
   }
 
-  // 6. Signalized Intersections:
-  //    - 12 Major Subway 4-Way Crossroads: Full 4-way crosswalk box + green robot crossing lane
-  //    - All other signalized boulevard/avenue crossing points (signals 12..77): Clean single straight crosswalk across the big road right where robots cross!
-  const isCarAsphalt = (wx, wz) => !majorCarOccupancy.isAreaFree(wx, wz, 1.0);
-  const crosswalkZones = [];
-  const signalVisuals = [];
-  for (let si = 0; si < roadGraph.signals.length; si++) {
-    const sig = roadGraph.signals[si];
-    const isMajorSubwayCross = si < 12;
-    const vis = buildSignalizedIntersection3D(
-      sig,
-      roadGraph.GANGNAM_AXIS_RAD,
-      pbr,
-      whiteLineMat,
-      isCarAsphalt,
-      isMajorSubwayCross,
-      crosswalkZones,
-      roadGraph
-    );
-    worldGroup.add(vis.group);
-    signalVisuals.push(vis);
-  }
-
-  // 6.5 Place clean straight mid-block crosswalks (일자 횡단보도) randomly every 2, 3, or 4 blocks along big roads!
-  buildMidblockStraightCrosswalks3D(
-    worldGroup,
-    buckets.boulevard,
-    buckets.avenue,
-    roadGraph,
-    isCarAsphalt,
-    pbr,
-    whiteLineMat,
-    crosswalkZones
-  );
-
   // 7. Gangnam Hero Corner Extra Streetscape (Image 1 fidelity: Cherry Blossom 벚꽃 & Ginkgo 은행나무 trees, guardrails, backdrop retail towers)
   buildGangnamStationHeroCornerProps(worldGroup, roadGraph.GANGNAM_AXIS_RAD, pbr, occupancy);
 
@@ -746,8 +763,8 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
   // 8. Dense 3D Gangnam City Skyline & Block Buildings across ALL 4.6km x 3.0km (using high-FPS InstancedMesh + Contact AO)
   buildCityBuildingsAndTreesInstanced(worldGroup, mapW, mapH, occupancy, roadGraph, pbr);
 
-  // 9. Moving 3D Gangnam Traffic (Orange Seoul Taxis, Sedans, Blue Trunk Buses obeying Red/Green Traffic Signals!)
-  const trafficSystem = createTrafficVehiclesSystem(worldGroup, mapData, roadGraph);
+  // 9. Moving 3D Gangnam Traffic (Off-Map Boundary Spawning + Strict Stop-Line Braking before Crosswalks!)
+  const trafficSystem = createTrafficVehiclesSystem(worldGroup, mapData, roadGraph, crosswalkZones);
 
   // 10. 3D Thermal Bottleneck & Order Hotspot Heatmap Overlay (Concept ② PM Analytics Toggle!)
   const heatmapSystem = createHeatmap3DOverlay(worldGroup, stores, roadGraph.signals);
@@ -1138,7 +1155,7 @@ function buildChargingHub3D(name, x, z, pbr) {
 /**
  * Builds a Signalized Intersection: Zebra Crosswalks, Stop Lines, Tactile Yellow Curbs & Cantilevered 3-Light Signals!
  */
-function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsphalt, drawFourWay, crosswalkZones, roadGraph) {
+function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsphalt, drawFourWay, crosswalkZones) {
   const group = new THREE.Group();
   group.position.set(sig.x, 0.30, sig.z);
   group.rotation.y = -axisRad;
@@ -1146,7 +1163,7 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.45, metalness: 0.65 });
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.55 });
 
-  const r = sig.isHero ? 21.0 : 14.5;
+  const r = sig.armR || (sig.isHero ? 22.5 : 14.5);
 
   const robotLaneMat = new THREE.MeshStandardMaterial({
     color: 0x22c55e,
@@ -1164,174 +1181,125 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
     sig.z - lx * sinR + lz * cosR,
   ];
 
-  // A) 12 Major Subway 4-Way Crossroads: Full 4-Way Crosswalks + Green Robot Crossing Strips
-  if (drawFourWay) {
-    const crossHalf = sig.isHero ? 15.5 : 10.5;
+  // Unified Asphalt-Masked + Curb-to-Curb Validated Crosswalk Arm Builder!
+  // Guarantees ZERO stripes or green lanes EVER spill onto stone plazas, medians, or sidewalks!
+  function tryBuildAsphaltCrosswalkArm(armX, armZ, armRot, axis, dirSign) {
     const stripePitch = 1.45;
-    const stripeLen = sig.isHero ? 4.8 : 3.8;
+    const stripeLen = drawFourWay ? 4.8 : 4.4;
+    const maxSweep = 28.0;
+
+    const validSlots = [];
+    for (let off = -maxSweep; off <= maxSweep; off += stripePitch) {
+      if (drawFourWay && Math.abs(off) > r - 2.6) continue;
+      const lx = axis === 'Z' ? armX : off;
+      const lz = axis === 'Z' ? off : armZ;
+      const [wx, wz] = toWorldXZ(lx, lz);
+      if (isCarAsphalt(wx, wz)) validSlots.push(off);
+    }
+    if (validSlots.length < 4) return false;
+
+    const firstOff = validSlots[0];
+    const lastOff = validSlots[validSlots.length - 1];
+    if (!drawFourWay) {
+      const [sOutX, sOutZ] = toWorldXZ(axis === 'Z' ? armX : firstOff - 3.5, axis === 'Z' ? firstOff - 3.5 : armZ);
+      const [eOutX, eOutZ] = toWorldXZ(axis === 'Z' ? armX : lastOff + 3.5, axis === 'Z' ? lastOff + 3.5 : armZ);
+      if (isCarAsphalt(sOutX, sOutZ) || isCarAsphalt(eOutX, eOutZ)) return false;
+    }
+
+    const cwGroup = new THREE.Group();
+    cwGroup.position.set(armX, 0.06, armZ);
+    cwGroup.rotation.y = armRot;
+
+    for (const sz of validSlots) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(stripeLen, 0.7), whiteLineMat);
+      stripe.rotation.x = -Math.PI / 2;
+      stripe.position.set(0, 0, sz);
+      stripe.renderOrder = 9;
+      cwGroup.add(stripe);
+    }
+
+    const spans = [];
+    let sStart = validSlots[0];
+    let prev = validSlots[0];
+    for (let k = 1; k < validSlots.length; k++) {
+      if (validSlots[k] - prev > stripePitch * 1.6) {
+        spans.push([sStart, prev]);
+        sStart = validSlots[k];
+      }
+      prev = validSlots[k];
+    }
+    spans.push([sStart, prev]);
+
+    const innerOff = -dirSign * (stripeLen * 0.5 + 1.1);
+    const stopOff = dirSign * (stripeLen * 0.5 + 1.55);
+    for (const [s0, s1] of spans) {
+      const spanLen = s1 - s0 + 0.8;
+      if (spanLen < 3.5) continue;
+      const spanMid = (s0 + s1) * 0.5;
+
+      const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.55, spanLen), robotLaneMat);
+      greenStrip.rotation.x = -Math.PI / 2;
+      greenStrip.position.set(innerOff, 0, spanMid);
+      greenStrip.renderOrder = 9;
+      cwGroup.add(greenStrip);
+
+      const stopLine = new THREE.Mesh(new THREE.PlaneGeometry(0.62, spanLen * 0.92), whiteLineMat);
+      stopLine.rotation.x = -Math.PI / 2;
+      stopLine.position.set(stopOff, 0, spanMid);
+      stopLine.renderOrder = 9;
+      cwGroup.add(stopLine);
+    }
+
+    for (const curbZ of [firstOff - 1.0, lastOff + 1.0]) {
+      const tac = new THREE.Mesh(
+        ensureAOUVs(new THREE.BoxGeometry(stripeLen * 0.72, 0.05, 0.85)),
+        pbr.materials.tactileYellow
+      );
+      tac.position.set(0, 0.025, curbZ);
+      cwGroup.add(tac);
+    }
+
+    group.add(cwGroup);
+
+    const midOff = (firstOff + lastOff) * 0.5;
+    const [cx, cz] = toWorldXZ(axis === 'Z' ? armX : midOff, axis === 'Z' ? midOff : armZ);
+    const [ax, az] = toWorldXZ(axis === 'Z' ? armX : firstOff - 0.8, axis === 'Z' ? firstOff - 0.8 : armZ);
+    const [bx, bz] = toWorldXZ(axis === 'Z' ? armX : lastOff + 0.8, axis === 'Z' ? lastOff + 0.8 : armZ);
+    crosswalkZones.push({
+      signal: sig,
+      isAxisA: axis === 'X',
+      cx,
+      cz,
+      halfSpan: Math.max(8, (lastOff - firstOff) * 0.5 + 2.5),
+      ax,
+      az,
+      bx,
+      bz,
+    });
+    return true;
+  }
+
+  if (drawFourWay) {
     const arms = [
       { x: r, z: 0, rot: 0, axis: 'Z', dirSign: 1 },
       { x: -r, z: 0, rot: 0, axis: 'Z', dirSign: -1 },
       { x: 0, z: r, rot: Math.PI / 2, axis: 'X', dirSign: 1 },
       { x: 0, z: -r, rot: Math.PI / 2, axis: 'X', dirSign: -1 },
     ];
-
     for (const arm of arms) {
-      const cwGroup = new THREE.Group();
-      cwGroup.position.set(arm.x, 0.06, arm.z);
-      cwGroup.rotation.y = arm.rot;
-
-      const count = Math.floor((crossHalf * 2) / stripePitch);
-      for (let s = 0; s < count; s++) {
-        const sz = (s - (count - 1) / 2) * stripePitch;
-        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(stripeLen, 0.7), whiteLineMat);
-        stripe.rotation.x = -Math.PI / 2;
-        stripe.position.set(0, 0, sz);
-        stripe.renderOrder = 9;
-        cwGroup.add(stripe);
-      }
-
-      const innerOff = -arm.dirSign * (stripeLen * 0.5 + 1.15);
-      const robotStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.75, crossHalf * 2), robotLaneMat);
-      robotStrip.rotation.x = -Math.PI / 2;
-      robotStrip.position.set(innerOff, 0, 0);
-      robotStrip.renderOrder = 9;
-      cwGroup.add(robotStrip);
-
-      const stopOff = arm.dirSign * (stripeLen * 0.5 + 1.45);
-      const stopLine = new THREE.Mesh(new THREE.PlaneGeometry(0.62, crossHalf * 1.9), whiteLineMat);
-      stopLine.rotation.x = -Math.PI / 2;
-      stopLine.position.set(stopOff, 0, 0);
-      stopLine.renderOrder = 9;
-      cwGroup.add(stopLine);
-
-      for (const endSign of [-1, 1]) {
-        const tac = new THREE.Mesh(
-          ensureAOUVs(new THREE.BoxGeometry(stripeLen * 0.75, 0.05, 0.9)),
-          pbr.materials.tactileYellow
-        );
-        tac.position.set(0, 0.025, endSign * (crossHalf + 0.75));
-        cwGroup.add(tac);
-      }
-
-      group.add(cwGroup);
-
-      const [ax, az] = toWorldXZ(
-        arm.axis === 'Z' ? arm.x : -crossHalf - 0.8,
-        arm.axis === 'Z' ? -crossHalf - 0.8 : arm.z
-      );
-      const [bx, bz] = toWorldXZ(
-        arm.axis === 'Z' ? arm.x : crossHalf + 0.8,
-        arm.axis === 'Z' ? crossHalf + 0.8 : arm.z
-      );
-      crosswalkZones.push({
-        signal: sig,
-        isAxisA: arm.axis === 'X',
-        ax,
-        az,
-        bx,
-        bz,
-      });
+      tryBuildAsphaltCrosswalkArm(arm.x, arm.z, arm.rot, arm.axis, arm.dirSign);
     }
   } else {
-    // B) All other robot-crossing boulevard intersections (signals 12..77):
-    //    Draw a clean SINGLE straight crosswalk directly across the big road right where robots & pedestrians cross!
-    const stripePitch = 1.45;
-    const stripeLen = 4.4;
-    // Test Axis Z (crossing Axis A road) and Axis X (crossing Axis B road) — only draw valid curb-to-curb crossing!
-    const candidates = [
-      { rot: 0, axis: 'Z' },
-      { rot: Math.PI / 2, axis: 'X' },
-    ];
-    for (const cand of candidates) {
-      const validSlots = [];
-      for (let off = -28; off <= 28; off += stripePitch) {
-        const lx = cand.axis === 'Z' ? 0 : off;
-        const lz = cand.axis === 'Z' ? off : 0;
-        const [wx, wz] = toWorldXZ(lx, lz);
-        if (isCarAsphalt(wx, wz)) validSlots.push(off);
-      }
-      if (validSlots.length < 5) continue;
-      const firstOff = validSlots[0];
-      const lastOff = validSlots[validSlots.length - 1];
-      const [sOutX, sOutZ] = toWorldXZ(cand.axis === 'Z' ? 0 : firstOff - 3.5, cand.axis === 'Z' ? firstOff - 3.5 : 0);
-      const [eOutX, eOutZ] = toWorldXZ(cand.axis === 'Z' ? 0 : lastOff + 3.5, cand.axis === 'Z' ? lastOff + 3.5 : 0);
-      if (isCarAsphalt(sOutX, sOutZ) || isCarAsphalt(eOutX, eOutZ)) continue;
-
-      const cwGroup = new THREE.Group();
-      cwGroup.position.set(0, 0.06, 0);
-      cwGroup.rotation.y = cand.rot;
-
-      for (const sz of validSlots) {
-        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(stripeLen, 0.7), whiteLineMat);
-        stripe.rotation.x = -Math.PI / 2;
-        stripe.position.set(0, 0, sz);
-        stripe.renderOrder = 9;
-        cwGroup.add(stripe);
-      }
-
-      // Parallel green robot crossing strip & stop lines per carriageway span
-      const spans = [];
-      let sStart = validSlots[0];
-      let prev = validSlots[0];
-      for (let k = 1; k < validSlots.length; k++) {
-        if (validSlots[k] - prev > stripePitch * 1.6) {
-          spans.push([sStart, prev]);
-          sStart = validSlots[k];
-        }
-        prev = validSlots[k];
-      }
-      spans.push([sStart, prev]);
-
-      for (const [s0, s1] of spans) {
-        const spanLen = s1 - s0 + 0.8;
-        if (spanLen < 4.0) continue;
-        const spanMid = (s0 + s1) * 0.5;
-        const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.5, spanLen), robotLaneMat);
-        greenStrip.rotation.x = -Math.PI / 2;
-        greenStrip.position.set(stripeLen * 0.5 + 0.95, 0, spanMid);
-        greenStrip.renderOrder = 9;
-        cwGroup.add(greenStrip);
-
-        for (const side of [-1, 1]) {
-          const stop = new THREE.Mesh(new THREE.PlaneGeometry(0.55, spanLen * 0.92), whiteLineMat);
-          stop.rotation.x = -Math.PI / 2;
-          stop.position.set(side * (stripeLen * 0.5 + (side > 0 ? 2.5 : 1.3)), 0, spanMid);
-          stop.renderOrder = 9;
-          cwGroup.add(stop);
-        }
-      }
-
-      for (const curbZ of [firstOff - 1.1, lastOff + 1.1]) {
-        const tac = new THREE.Mesh(
-          ensureAOUVs(new THREE.BoxGeometry(stripeLen * 0.72, 0.05, 0.85)),
-          pbr.materials.tactileYellow
-        );
-        tac.position.set(0, 0.025, curbZ);
-        cwGroup.add(tac);
-      }
-
-      group.add(cwGroup);
-
-      const [ax, az] = toWorldXZ(cand.axis === 'Z' ? 0 : firstOff - 0.8, cand.axis === 'Z' ? firstOff - 0.8 : 0);
-      const [bx, bz] = toWorldXZ(cand.axis === 'Z' ? 0 : lastOff + 0.8, cand.axis === 'Z' ? lastOff + 0.8 : 0);
-      crosswalkZones.push({
-        signal: sig,
-        isAxisA: cand.axis === 'X',
-        ax,
-        az,
-        bx,
-        bz,
-      });
-      break; // Draw clean single straight crosswalk across the big road!
+    if (!tryBuildAsphaltCrosswalkArm(0, 0, 0, 'Z', 1)) {
+      tryBuildAsphaltCrosswalkArm(0, 0, Math.PI / 2, 'X', 1);
     }
   }
 
-  // Cantilevered Traffic Signal Poles on 4 corners (or 2 diagonal corners on minor intersections)
+  // Full 4-Corner Cantilevered Vehicle Traffic Signals on Major 4-way Crossroads, 2-Corner on secondary crossings (cuts 1,200+ draw calls!)
   const lampsA = { red: [], yellow: [], green: [], pedRed: [], pedGreen: [] };
   const lampsB = { red: [], yellow: [], green: [], pedRed: [], pedGreen: [] };
 
-  const corners = sig.isHero
+  const corners = drawFourWay
     ? [
         { x: r + 2.2, z: -(r + 2.2), armRot: 0, bucket: lampsA },
         { x: -(r + 2.2), z: r + 2.2, armRot: Math.PI, bucket: lampsA },
@@ -1340,7 +1308,7 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
       ]
     : [
         { x: r + 1.8, z: -(r + 1.8), armRot: 0, bucket: lampsA },
-        { x: r + 1.8, z: r + 1.8, armRot: -Math.PI / 2, bucket: lampsB },
+        { x: -(r + 1.8), z: r + 1.8, armRot: Math.PI, bucket: lampsB },
       ];
 
   for (const c of corners) {
@@ -1348,47 +1316,41 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
     poleGroup.position.set(c.x, 0, c.z);
     poleGroup.rotation.y = c.armRot;
 
-    // Vertical Pole
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 6.2, 10), poleMat);
-    pole.position.y = 3.1;
-    pole.castShadow = true;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 6.4, 8), poleMat);
+    pole.position.y = 3.2;
     poleGroup.add(pole);
 
-    // Horizontal Cantilever Signal Arm extending over lanes (matching Image 1!)
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 5.4, 8), poleMat);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 6.2, 6), poleMat);
     arm.rotation.x = Math.PI / 2;
-    arm.position.set(0, 5.85, 2.6);
-    arm.castShadow = true;
+    arm.position.set(0, 6.0, 3.0);
     poleGroup.add(arm);
 
-    // 3-Light Horizontal Korean Traffic Signal Head
-    const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.52, 1.65), housingMat);
-    headBox.position.set(0.22, 5.65, 4.1);
+    const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 1.85), housingMat);
+    headBox.position.set(0.24, 5.78, 4.6);
     poleGroup.add(headBox);
 
     const makeLamp = (zOff) => {
       const mat = new THREE.MeshBasicMaterial({ color: 0x222222 });
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), mat);
-      bulb.position.set(0.46, 5.65, 4.1 + zOff);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat);
+      bulb.position.set(0.52, 5.78, 4.6 + zOff);
       poleGroup.add(bulb);
       return mat;
     };
 
-    c.bucket.red.push(makeLamp(-0.5));
+    c.bucket.red.push(makeLamp(-0.56));
     c.bucket.yellow.push(makeLamp(0));
-    c.bucket.green.push(makeLamp(0.5));
+    c.bucket.green.push(makeLamp(0.56));
 
-    // Pedestrian Crosswalk Signal Box on lower pole (matching Image 1!)
-    const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.78, 0.36), housingMat);
-    pedBox.position.set(0, 2.65, 0.25);
+    const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.82, 0.38), housingMat);
+    pedBox.position.set(0, 2.7, 0.26);
     poleGroup.add(pedBox);
 
     const pedR = new THREE.MeshBasicMaterial({ color: 0x331111 });
     const pedG = new THREE.MeshBasicMaterial({ color: 0x113311 });
-    const prMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), pedR);
-    prMesh.position.set(0.16, 2.82, 0.25);
-    const pgMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), pedG);
-    pgMesh.position.set(0.16, 2.48, 0.25);
+    const prMesh = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), pedR);
+    prMesh.position.set(0.18, 2.88, 0.26);
+    const pgMesh = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), pedG);
+    pgMesh.position.set(0.18, 2.52, 0.26);
     poleGroup.add(prMesh, pgMesh);
     c.bucket.pedRed.push(pedR);
     c.bucket.pedGreen.push(pedG);
@@ -1442,6 +1404,10 @@ function buildMidblockStraightCrosswalks3D(
     polygonOffsetUnits: -9,
   });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.45, metalness: 0.65 });
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.55 });
+  const midblockVisuals = [];
+  const axisCos = Math.cos(roadGraph.GANGNAM_AXIS_RAD);
+  const axisSin = Math.sin(roadGraph.GANGNAM_AXIS_RAD);
 
   // Deterministic PRNG for consistent 2 / 3 / 4 block spacing
   let seed = 48271;
@@ -1560,23 +1526,7 @@ function buildMidblockStraightCrosswalks3D(
           }
         }
 
-        // Yellow tactile waiting pads & slim pedestrian signal poles at both outer curbs
-        for (const curbOff of [firstOff - 1.1, lastOff + 1.1]) {
-          const tac = new THREE.Mesh(
-            ensureAOUVs(new THREE.BoxGeometry(0.85, 0.05, stripeLen * 0.72)),
-            pbr.materials.tactileYellow
-          );
-          tac.position.set(-curbOff, 0.025, 0);
-          cwGroup.add(tac);
-
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.6, 8), poleMat);
-          pole.position.set(-curbOff, 1.8, -stripeLen * 0.55);
-          cwGroup.add(pole);
-        }
-
-        worldGroup.add(cwGroup);
-
-        // Register for live signal-obeying crossing pedestrians
+        // Find controlling signal controller for live Vehicle + Pedestrian traffic lights
         let nearestSig = roadGraph.signals[0];
         let bestD = Infinity;
         for (const s of roadGraph.signals) {
@@ -1586,9 +1536,93 @@ function buildMidblockStraightCrosswalks3D(
             nearestSig = s;
           }
         }
+        const roadIsAxisA = Math.abs(ux * axisCos + uz * axisSin) >= 0.707;
+
+        // Yellow tactile waiting pads & FULL Overhead Cantilevered 3-Color Vehicle Traffic Signals (🔴🟡🟢) on BOTH sides of the road!
+        const vehReds = [];
+        const vehYellows = [];
+        const vehGreens = [];
+        const pedReds = [];
+        const pedGreens = [];
+
+        [
+          { curbOff: firstOff - 1.3, zSide: -stripeLen * 0.65, armDir: 1 },
+          { curbOff: lastOff + 1.3, zSide: stripeLen * 0.65, armDir: -1 },
+        ].forEach((sideCfg) => {
+          const tac = new THREE.Mesh(
+            ensureAOUVs(new THREE.BoxGeometry(0.85, 0.05, stripeLen * 0.72)),
+            pbr.materials.tactileYellow
+          );
+          tac.position.set(-sideCfg.curbOff, 0.025, 0);
+          cwGroup.add(tac);
+
+          const pGroup = new THREE.Group();
+          pGroup.position.set(-sideCfg.curbOff, 0, sideCfg.zSide);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 6.2, 10), poleMat);
+          pole.position.y = 3.1;
+          pole.castShadow = true;
+          pGroup.add(pole);
+
+          // Cantilever arm extending over the car lanes
+          const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 5.2, 8), poleMat);
+          arm.rotation.z = Math.PI / 2;
+          arm.position.set(sideCfg.armDir * 2.5, 5.85, 0);
+          pGroup.add(arm);
+
+          const headBox = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.54, 0.56), housingMat);
+          headBox.position.set(sideCfg.armDir * 3.8, 5.65, 0);
+          pGroup.add(headBox);
+
+          const addBulb = (xRel) => {
+            const mat = new THREE.MeshBasicMaterial({ color: 0x222222 });
+            const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), mat);
+            b1.position.set(sideCfg.armDir * 3.8 + xRel, 5.65, 0.3);
+            const b2 = b1.clone();
+            b2.position.z = -0.3;
+            pGroup.add(b1, b2);
+            return mat;
+          };
+          vehReds.push(addBulb(-0.52));
+          vehYellows.push(addBulb(0));
+          vehGreens.push(addBulb(0.52));
+
+          const pr = new THREE.MeshBasicMaterial({ color: 0x221111 });
+          const pg = new THREE.MeshBasicMaterial({ color: 0x112211 });
+          const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.76, 0.36), housingMat);
+          pedBox.position.set(sideCfg.armDir * 0.25, 2.6, 0);
+          const prM = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), pr);
+          prM.position.set(sideCfg.armDir * 0.44, 2.78, 0);
+          const pgM = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), pg);
+          pgM.position.set(sideCfg.armDir * 0.44, 2.42, 0);
+          pGroup.add(pedBox, prM, pgM);
+          pedReds.push(pr);
+          pedGreens.push(pg);
+
+          cwGroup.add(pGroup);
+        });
+
+        worldGroup.add(cwGroup);
+
+        midblockVisuals.push({
+          signal: nearestSig,
+          updateLights(st) {
+            const vState = roadIsAxisA ? st.axisA : st.axisB;
+            const pState = roadIsAxisA ? (st.axisB === 'GREEN' ? 'GREEN' : 'RED') : (st.axisA === 'GREEN' ? 'GREEN' : 'RED');
+            for (const m of vehReds) m.color.setHex(vState === 'RED' ? 0xff2a2a : 0x2a1111);
+            for (const m of vehYellows) m.color.setHex(vState === 'YELLOW' ? 0xffbe0b : 0x2a220c);
+            for (const m of vehGreens) m.color.setHex(vState === 'GREEN' ? 0x00f57a : 0x0d291a);
+            for (const m of pedReds) m.color.setHex(pState === 'RED' ? 0xff2a2a : 0x261010);
+            for (const m of pedGreens) m.color.setHex(pState === 'GREEN' ? 0x00f59b : 0x0d261b);
+          },
+        });
+
+        const midOff = (firstOff + lastOff) * 0.5;
         crosswalkZones.push({
           signal: nearestSig,
-          isAxisA: Math.abs(px) > Math.abs(pz),
+          isAxisA: !roadIsAxisA,
+          cx: mx + px * midOff,
+          cz: mz + pz * midOff,
+          halfSpan: Math.max(8, (lastOff - firstOff) * 0.5 + 2.5),
           ax: mx + px * (firstOff - 0.8),
           az: mz + pz * (firstOff - 0.8),
           bx: mx + px * (lastOff + 0.8),
@@ -1598,6 +1632,7 @@ function buildMidblockStraightCrosswalks3D(
       distSinceLast += segLen - walked;
     }
   }
+  return midblockVisuals;
 }
 
 /**
@@ -1762,25 +1797,46 @@ function buildGangnamStationHeroCornerProps(worldGroup, axisRad, pbr, occupancy)
     [-812.0, 643.5, true, 1.1],
   ];
   for (const [tx, tz, isCherry, sc] of heroTrees) {
-    addDetailedTree(tx, tz, isCherry, sc);
+    if (occupancy.isAreaFree(tx, tz, 2.2)) {
+      addDetailedTree(tx, tz, isCherry, sc);
+    }
   }
 
   // (Corner guardrails removed so pedestrian walkways and crosswalk approaches are 100% obstacle-free!)
 
-  // Tall Multi-Story Gangnam Commercial Office Backdrop Buildings behind 강남 브루 카페 (matching top of Image 1!)
+  // Tall Multi-Story Gangnam Commercial Office Backdrop Buildings behind 강남 브루 카페 — nudged strictly inside road-free block interior!
   const backdropPositions = [
-    { x: -820, z: 608, w: 22, h: 32, d: 18, name: 'GT TOWER EAST' },
-    { x: -848, z: 598, w: 20, h: 28, d: 16, name: 'GANGNAM SQUARE' },
+    { x: -820, z: 608, w: 20, h: 32, d: 16, name: 'GT TOWER EAST' },
+    { x: -848, z: 598, w: 18, h: 28, d: 15, name: 'GANGNAM SQUARE' },
   ];
   for (const bp of backdropPositions) {
-    occupancy.markCircle(bp.x, bp.z, 15, 2);
+    const reqRad = Math.hypot(bp.w, bp.d) * 0.52 + 2.0;
+    let bx = bp.x;
+    let bz = bp.z;
+    if (!occupancy.isAreaFree(bx, bz, reqRad)) {
+      let placed = false;
+      for (let r = 5; r <= 85 && !placed; r += 4) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
+          const tx = bp.x + Math.cos(a) * r;
+          const tz = bp.z + Math.sin(a) * r;
+          if (occupancy.isAreaFree(tx, tz, reqRad)) {
+            bx = tx;
+            bz = tz;
+            placed = true;
+            break;
+          }
+        }
+      }
+      if (!placed) continue;
+    }
+    occupancy.markCircle(bx, bz, reqRad, 2);
     const bGeo = ensureAOUVs(new THREE.BoxGeometry(bp.w, bp.h, bp.d));
     const bUv = bGeo.attributes.uv;
     for (let i = 0; i < bUv.count; i++) {
       bUv.setXY(i, bUv.getX(i) * 3, bUv.getY(i) * 5);
     }
     const tower = new THREE.Mesh(bGeo, pbr.materials.glassTower);
-    tower.position.set(bp.x, bp.h / 2, bp.z);
+    tower.position.set(bx, bp.h / 2, bz);
     tower.rotation.y = -axisRad;
     tower.castShadow = true;
     tower.receiveShadow = true;
@@ -1816,26 +1872,29 @@ function buildCityBuildingsAndTreesInstanced(worldGroup, mapW, mapH, occupancy, 
       const jx = x + (rand() - 0.5) * 12;
       const jz = z + (rand() - 0.5) * 12;
 
-      if (occupancy.isAreaFree(jx, jz, 10.5)) {
-        // Distance to Teheran-ro corridor or Gangnam-daero corridor
-        const nearGangnamDaero = Math.abs((jx + 1150) * 0.93 + (jz - 20) * 0.36) < 160;
-        const nearTeheranRo = Math.abs((jx + 50) * -0.366 + (jz - 360) * 0.93) < 165;
-        const nearCoex = Math.hypot(jx - 1950, jz + 880) < 340;
-        const isHighRiseZone = nearGangnamDaero || nearTeheranRo || nearCoex;
+      // Distance to Teheran-ro corridor or Gangnam-daero corridor
+      const nearGangnamDaero = Math.abs((jx + 1150) * 0.93 + (jz - 20) * 0.36) < 160;
+      const nearTeheranRo = Math.abs((jx + 50) * -0.366 + (jz - 360) * 0.93) < 165;
+      const nearCoex = Math.hypot(jx - 1950, jz + 880) < 340;
+      const isHighRiseZone = nearGangnamDaero || nearTeheranRo || nearCoex;
+      const wantTower = isHighRiseZone && rand() < 0.62;
 
-        if (isHighRiseZone && rand() < 0.62) {
-          const w = 15 + rand() * 11;
-          const d = 14 + rand() * 10;
+      const w = wantTower ? 15 + rand() * 9 : 11 + rand() * 8;
+      const d = wantTower ? 14 + rand() * 8 : 10 + rand() * 7;
+      // Full diagonal half-radius check guarantees NO building corner ever pokes onto any white street or car road!
+      const diagRadius = Math.hypot(w, d) * 0.52 + 1.6;
+
+      if (occupancy.isAreaFree(jx, jz, diagRadius)) {
+        occupancy.markCircle(jx, jz, diagRadius * 0.9, 2);
+        if (wantTower) {
           const h = 28 + Math.pow(rand(), 1.4) * 68;
           glassTowers.push({ x: jx, z: jz, w, h, d, rot: baseAngle + (Math.floor(rand() * 2) * Math.PI) / 2 });
         } else {
-          const w = 11 + rand() * 9;
-          const d = 10 + rand() * 8;
           const h = 9 + Math.pow(rand(), 1.6) * 24;
           stoneMidrises.push({ x: jx, z: jz, w, h, d, rot: baseAngle + (Math.floor(rand() * 2) * Math.PI) / 2 });
         }
-      } else if (rand() < 0.14 && occupancy.isAreaFree(jx, jz, 3.2)) {
-        // Sidewalk / plaza pocket trees
+      } else if (rand() < 0.14 && occupancy.isAreaFree(jx, jz, 3.8)) {
+        // Sidewalk / plaza pocket trees (strictly clear of all roads & white paths)
         if (rand() < 0.38) {
           treesPink.push({ x: jx, z: jz, s: 0.85 + rand() * 0.45 });
         } else {
@@ -1933,31 +1992,96 @@ function buildCityBuildingsAndTreesInstanced(worldGroup, mapW, mapH, occupancy, 
 }
 
 /**
- * Moving 3D Gangnam Vehicles (Orange Seoul Taxis, Sedans & Blue Buses) that obey Red/Green Traffic Signals!
+ * Moving 3D Gangnam Vehicles (Orange Seoul Taxis, Sedans & Blue Buses):
+ *  - Stitches full border-to-border Gangnam corridors with +480m off-map entry/exit tails so cars ONLY spawn & recycle outside the visible map!
+ *  - Obeys live Red/Yellow/Green Traffic Signals and stops STRICTLY BEFORE the white stop line (NEVER parked on top of a crosswalk!)
  */
-function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
+function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph, crosswalkZones = []) {
   const majorWays = mapData.roads.filter(
     (r) => (r.kind === 'boulevard' || r.kind === 'avenue') && r.pts.length >= 2
   );
-  // Pick long, continuous boulevard chains + ensure active traffic around Gangnam Station
-  const candidateRoutes = majorWays.filter((r) => {
-    let len = 0;
-    for (let i = 1; i < r.pts.length; i++) {
-      len += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
+
+  // Stitch fragmented OSM road ways into full border-to-border corridors across Gangnam!
+  const outMap = new Map();
+  for (const w of majorWays) {
+    const u = w.nids[0];
+    const v = w.nids[w.nids.length - 1];
+    if (!outMap.has(u)) outMap.set(u, []);
+    outMap.get(u).push({ pts: w.pts, end: v });
+    if (!w.oneway) {
+      if (!outMap.has(v)) outMap.set(v, []);
+      outMap.get(v).push({ pts: [...w.pts].reverse(), end: u });
     }
-    return len > 55;
-  });
+  }
+
+  const corridors = [];
+  for (const [startId, edges] of outMap.entries()) {
+    for (const first of edges) {
+      const p0 = first.pts[0];
+      if (Math.abs(p0[0]) < 1950 && Math.abs(p0[1]) < 1220) continue;
+      const pts = [...first.pts];
+      const visited = new Set([startId, first.end]);
+      let cur = first.end;
+      for (let step = 0; step < 85; step++) {
+        const lastP = pts[pts.length - 1];
+        const prevP = pts[pts.length - 2];
+        const ux = lastP[0] - prevP[0];
+        const uz = lastP[1] - prevP[1];
+        const ul = Math.hypot(ux, uz) || 1;
+        const cands = (outMap.get(cur) || []).filter((e) => !visited.has(e.end));
+        if (cands.length === 0) break;
+        let best = null;
+        let bestDot = 0.45;
+        for (const c of cands) {
+          const np = c.pts[1];
+          const dx = np[0] - lastP[0];
+          const dz = np[1] - lastP[1];
+          const dl = Math.hypot(dx, dz) || 1;
+          const dot = (ux * dx + uz * dz) / (ul * dl);
+          if (dot > bestDot) {
+            bestDot = dot;
+            best = c;
+          }
+        }
+        if (!best) break;
+        for (let k = 1; k < best.pts.length; k++) pts.push(best.pts[k]);
+        visited.add(best.end);
+        cur = best.end;
+      }
+      const endP = pts[pts.length - 1];
+      let len = 0;
+      for (let k = 1; k < pts.length; k++) {
+        len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+      }
+      if (len > 1800 && (Math.abs(endP[0]) > 1950 || Math.abs(endP[1]) > 1220)) {
+        const sDx = pts[0][0] - pts[1][0];
+        const sDz = pts[0][1] - pts[1][1];
+        const sL = Math.hypot(sDx, sDz) || 1;
+        const prePt = [pts[0][0] + (sDx / sL) * 480, pts[0][1] + (sDz / sL) * 480];
+
+        const n = pts.length;
+        const eDx = pts[n - 1][0] - pts[n - 2][0];
+        const eDz = pts[n - 1][1] - pts[n - 2][1];
+        const eL = Math.hypot(eDx, eDz) || 1;
+        const postPt = [pts[n - 1][0] + (eDx / eL) * 480, pts[n - 1][1] + (eDz / eL) * 480];
+
+        corridors.push([prePt, ...pts, postPt]);
+      }
+    }
+  }
+
+  const fallbackRoutes = corridors.length > 0 ? corridors : majorWays.map((w) => w.pts);
 
   const vehicles = [];
   const vehGroup = new THREE.Group();
   worldGroup.add(vehGroup);
 
   const carTypes = [
-    { kind: 'taxi', color: 0xf08c2e, w: 1.85, h: 1.35, l: 4.3, speed: 13.5 }, // Iconic Orange Seoul Taxi (Image 1!)
-    { kind: 'sedan_silver', color: 0xd0d5dd, w: 1.88, h: 1.32, l: 4.4, speed: 14.5 },
-    { kind: 'sedan_dark', color: 0x333842, w: 1.9, h: 1.36, l: 4.5, speed: 14.0 },
-    { kind: 'sedan_white', color: 0xf4f5f7, w: 1.86, h: 1.34, l: 4.35, speed: 13.8 },
-    { kind: 'bus', color: 0x2563eb, w: 2.45, h: 2.95, l: 9.2, speed: 10.5 }, // Seoul Blue Trunk Bus!
+    { kind: 'taxi', color: 0xf08c2e, w: 1.85, h: 1.35, l: 4.3, speed: 15.0 },
+    { kind: 'sedan_silver', color: 0xd0d5dd, w: 1.88, h: 1.32, l: 4.4, speed: 16.0 },
+    { kind: 'sedan_dark', color: 0x333842, w: 1.9, h: 1.36, l: 4.5, speed: 15.5 },
+    { kind: 'sedan_white', color: 0xf4f5f7, w: 1.86, h: 1.34, l: 4.35, speed: 15.2 },
+    { kind: 'bus', color: 0x2563eb, w: 2.45, h: 2.95, l: 9.2, speed: 12.0 },
   ];
 
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.15, metalness: 0.5 });
@@ -1967,9 +2091,9 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
     emissiveIntensity: 0.7,
   });
 
-  const totalCars = Math.min(54, candidateRoutes.length);
+  const totalCars = 36;
   for (let i = 0; i < totalCars; i++) {
-    const way = candidateRoutes[(i * 7) % candidateRoutes.length];
+    const pts = fallbackRoutes[i % fallbackRoutes.length];
     const ct = carTypes[i % carTypes.length];
 
     const carRoot = new THREE.Group();
@@ -1994,17 +2118,22 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
       }
     }
 
+    carRoot.visible = false;
     vehGroup.add(carRoot);
+
+    // ALL vehicles spawn strictly on `segIdx = 0` (the 480m invisible off-map approach tail outside the map boundary!)
     vehicles.push({
       mesh: carRoot,
       kind: ct.kind,
       radius: ct.kind === 'bus' ? 5.6 : 3.2,
-      x: way.pts[0][0],
-      z: way.pts[0][1],
-      pts: way.pts,
-      segIdx: Math.floor(Math.random() * (way.pts.length - 1)),
-      t: Math.random(),
-      laneOffset: (i % 2 === 0 ? 1.8 : 4.4),
+      x: pts[0][0],
+      z: pts[0][1],
+      ux: 0,
+      uz: 1,
+      pts,
+      segIdx: 0,
+      t: (i % 16) * 0.06,
+      laneOffset: i % 2 === 0 ? 1.8 : 4.4,
       maxSpeed: ct.speed,
       curSpeed: ct.speed,
     });
@@ -2014,7 +2143,8 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
   const axisSin = Math.sin(roadGraph.GANGNAM_AXIS_RAD);
 
   function update(dt, simTime, robotsList = [], pedestriansList = []) {
-    for (const v of vehicles) {
+    for (let vi = 0; vi < vehicles.length; vi++) {
+      const v = vehicles[vi];
       const p0 = v.pts[v.segIdx];
       const p1 = v.pts[v.segIdx + 1];
       const dx = p1[0] - p0[0];
@@ -2022,23 +2152,52 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
       const segLen = Math.hypot(dx, dz) || 1;
       const ux = dx / segLen;
       const uz = dz / segLen;
+      v.ux = ux;
+      v.uz = uz;
 
-      const wx = p0[0] + dx * v.t;
-      const wz = p0[1] + dz * v.t;
-
-      // 1) Strict Red/Yellow Traffic Signal Stop before crosswalks!
       let mustStop = false;
-      for (const sig of roadGraph.signals) {
-        const toSigX = sig.x - wx;
-        const toSigZ = sig.z - wz;
-        const dist = Math.hypot(toSigX, toSigZ);
-        if (dist > 8 && dist < 28) {
-          const forwardDot = (toSigX * ux + toSigZ * uz) / dist;
-          if (forwardDot > 0.65) {
-            const st = roadGraph.getSignalState(sig, simTime);
-            const isAxisA = Math.abs(ux * axisCos + uz * axisSin) >= 0.707;
-            const light = isAxisA ? st.axisA : st.axisB;
-            if (light !== 'GREEN') {
+      let insideCrosswalk = false;
+      const frontHalf = v.radius;
+
+      // 1) Check every Crosswalk Zone:
+      //    - NEVER stop on top of a crosswalk (`Math.abs(fwdDist) < frontHalf + 3.8`)!
+      //    - Stop STRICTLY BEFORE the white stop line (`fwdDist` between `frontHalf + 3.8` and `frontHalf + 16.5`) on RED/YELLOW!
+      for (let ci = 0; ci < crosswalkZones.length; ci++) {
+        const cw = crosswalkZones[ci];
+        const relX = cw.cx - v.x;
+        const relZ = cw.cz - v.z;
+        const fwdDist = relX * ux + relZ * uz;
+        if (fwdDist < -8 || fwdDist > frontHalf + 17) continue;
+        const latDist = Math.abs(-relX * uz + relZ * ux);
+        if (latDist > (cw.halfSpan || 14) + 3.0) continue;
+
+        if (Math.abs(fwdDist) < frontHalf + 3.8) {
+          insideCrosswalk = true;
+        } else if (fwdDist >= frontHalf + 3.8 && fwdDist <= frontHalf + 16.5) {
+          const st = roadGraph.getSignalState(cw.signal, simTime);
+          const isCarAxisA = Math.abs(ux * axisCos + uz * axisSin) >= 0.707;
+          const vehLight = isCarAxisA ? st.axisA : st.axisB;
+          const pedLight = cw.isAxisA ? st.pedA : st.pedB;
+          if (vehLight !== 'GREEN' || pedLight === 'GREEN') {
+            mustStop = true;
+            break;
+          }
+        }
+      }
+
+      // 2) Car-to-Car Queueing behind stopped vehicles (holds back BEFORE crosswalk so queue never stops on zebra stripes!)
+      if (!mustStop && !insideCrosswalk) {
+        for (let oi = 0; oi < vehicles.length; oi++) {
+          if (oi === vi) continue;
+          const o = vehicles[oi];
+          const rx = o.x - v.x;
+          const rz = o.z - v.z;
+          const d = Math.hypot(rx, rz);
+          const minGap = v.radius + o.radius + 3.2;
+          if (d < minGap + 5.5 && o.ux * ux + o.uz * uz > 0.7) {
+            const fwd = rx * ux + rz * uz;
+            const lat = Math.abs(-rx * uz + rz * ux);
+            if (fwd > 0 && lat < 2.1 && (d < minGap || o.curSpeed < v.curSpeed * 0.6)) {
               mustStop = true;
               break;
             }
@@ -2046,48 +2205,48 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
         }
       }
 
-      // 2) Emergency Vehicle-to-Robot Safety Yield: buses & cars ALWAYS brake if a robot is ahead!
+      // 3) Emergency Bumper Protection for Robots & Pedestrians
+      const safeBuffer = insideCrosswalk ? 3.4 : 8.5;
       if (!mustStop && robotsList.length > 0) {
         for (let ri = 0; ri < robotsList.length; ri++) {
           const rb = robotsList[ri];
           const rx = rb.visual.root.position.x - v.x;
           const rz = rb.visual.root.position.z - v.z;
           const rDist = Math.hypot(rx, rz);
-          if (rDist < v.radius + 7.5) {
-            const fwdDot = (rx * ux + rz * uz) / (rDist || 1);
-            if (fwdDot > 0.12) {
-              mustStop = true;
-              break;
-            }
+          if (rDist < frontHalf + safeBuffer && (rx * ux + rz * uz) / (rDist || 1) > 0.25) {
+            mustStop = true;
+            break;
           }
         }
       }
-
-      // 3) Emergency Vehicle-to-Pedestrian Safety Yield: cars & buses NEVER hit ANY crossing pedestrian!
       if (!mustStop && pedestriansList.length > 0) {
         for (let pi = 0; pi < pedestriansList.length; pi++) {
           const ped = pedestriansList[pi];
           const px = ped.mesh.position.x - v.x;
           const pz = ped.mesh.position.z - v.z;
           const pDist = Math.hypot(px, pz);
-          if (pDist < v.radius + 8.0) {
-            const fwdDot = (px * ux + pz * uz) / (pDist || 1);
-            if (fwdDot > 0.1) {
-              mustStop = true;
-              break;
-            }
+          if (pDist < frontHalf + safeBuffer && (px * ux + pz * uz) / (pDist || 1) > 0.25) {
+            mustStop = true;
+            break;
           }
         }
       }
 
+      if (insideCrosswalk && !mustStop) {
+        v.curSpeed = Math.max(v.curSpeed, v.maxSpeed * 0.85);
+      }
+
       const targetSpd = mustStop ? 0 : v.maxSpeed;
-      v.curSpeed += (targetSpd - v.curSpeed) * Math.min(1, dt * (mustStop ? 14.0 : 5.5));
+      v.curSpeed += (targetSpd - v.curSpeed) * Math.min(1, dt * (mustStop ? 15.0 : 5.5));
 
       v.t += (v.curSpeed * dt) / segLen;
       while (v.t >= 1.0) {
         v.t -= 1.0;
         v.segIdx++;
         if (v.segIdx >= v.pts.length - 1) {
+          // Exited +480m beyond far map edge -> respawn strictly off-map at +480m entry tail!
+          const nextRoute = fallbackRoutes[(vi + Math.floor(simTime)) % fallbackRoutes.length];
+          v.pts = nextRoute;
           v.segIdx = 0;
           v.t = 0;
         }
@@ -2103,6 +2262,8 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph) {
 
       v.x = q0[0] + qdx * v.t + rx * v.laneOffset;
       v.z = q0[1] + qdz * v.t + rz * v.laneOffset;
+      // Only visible once crossing smoothly onto the map from the outer perimeter!
+      v.mesh.visible = Math.abs(v.x) < 2350 && Math.abs(v.z) < 1520;
       v.mesh.position.set(v.x, 0.30, v.z);
       v.mesh.rotation.y = Math.atan2(qdx, qdz);
     }

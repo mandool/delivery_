@@ -257,9 +257,9 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     return g;
   }
 
-  // Spawn ambient sidewalk pedestrians at all 12 store hubs (especially 강남역 사거리!)
-  world.stores.forEach((st, idx) => {
-    const count = idx === 0 ? 12 : 3;
+  // Spawn ambient sidewalk pedestrians at key store hubs (optimized count for 60FPS!)
+  world.stores.slice(0, 12).forEach((st, idx) => {
+    const count = idx === 0 ? 6 : 2;
     for (let p = 0; p < count; p++) {
       const angle = (p / count) * Math.PI * 2;
       const rad = 7 + (p % 4) * 4.5;
@@ -283,11 +283,10 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     }
   });
 
-  // Spawn Signal-Obeying Crosswalk Pedestrians on all 12 Major Gangnam Subway Crosswalks!
-  // They wait politely on the yellow tactile curb when RED, and walk across the zebra stripes together when GREEN!
+  // Spawn Signal-Obeying Crosswalk Pedestrians on key Gangnam Crosswalks (optimized for high FPS!)
   if (world.crosswalkZones) {
-    world.crosswalkZones.forEach((cw, cwIdx) => {
-      const pedsPerCrosswalk = cwIdx < 8 ? 4 : 2; // Extra lively crowd at 강남역 & 역삼역!
+    world.crosswalkZones.slice(0, 48).forEach((cw, cwIdx) => {
+      const pedsPerCrosswalk = cwIdx < 8 ? 3 : 1;
       for (let k = 0; k < pedsPerCrosswalk; k++) {
         const mesh = createPedestrianMesh(shirtPalette[(cwIdx * 3 + k) % shirtPalette.length]);
         pedestrianGroup.add(mesh);
@@ -567,6 +566,7 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     peakTimeMode: false,
     rainMode: false,
     showHeatmap: false,
+    customerOnlyMode: false, // 배민·쿠팡이츠 스타일: 내 주문 로봇만 보기 모드!
     selectedRobotId: robots[0].id,
     pendingOrders: [],
     orderSeq: 100,
@@ -1035,7 +1035,29 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
   }
   runDispatchCycle();
 
+  /**
+   * 🛍️ 배민·쿠팡이츠 고객 모드: 내 주문 로봇 1대만 3D 화면에 표시 (나머지 로봇 및 경로 숨김)
+   */
+  function setCustomerOnlyMode(enabled) {
+    simState.customerOnlyMode = enabled;
+    const sel = robots.find((r) => r.id === simState.selectedRobotId) || robots[0];
+    if (enabled && sel && (sel.state === 'IDLE' || sel.orders.length === 0)) {
+      // Auto-assign a live order to MY robot immediately so customer sees active pickup -> delivery!
+      const myOrder = createOrder(world.stores[0]);
+      simState.pendingOrders.pop();
+      sel.orders = [myOrder];
+      startStorePickupLeg(sel, myOrder);
+    }
+    for (const r of robots) {
+      const visible = !enabled || r.id === sel.id;
+      r.visual.root.visible = visible;
+      if (!visible) r.fleetLine.visible = false;
+    }
+    return sel;
+  }
+
   let orderSpawnTimer = 0;
+  let routeRebuildAccum = 0;
 
   // 7. Per-Frame Autonomous Simulation Loop
   function update(rawDt, camDistance) {
@@ -1144,6 +1166,9 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     // Animate scrolling forward chevrons along all 3D robot route ribbons!
     activeRouteTex.offset.y = -(simState.simTime * 1.65) % 1;
     fleetRouteTex.offset.y = -(simState.simTime * 1.1) % 1;
+    routeRebuildAccum += rawDt;
+    const shouldRebuildRoutes = routeRebuildAccum >= 0.22; // Throttle BufferGeometry rebuild to ~4.5Hz (13x less GPU/GC churn!)
+    if (shouldRebuildRoutes) routeRebuildAccum = 0;
 
     // Zoom-adaptive visibility scale so robots & route ribbons look natural at 15m street view AND clearly visible at 2200m Gangnam map view
     const overviewBoost = THREE.MathUtils.clamp((camDistance - 160) / 550, 0, 1);
@@ -1470,27 +1495,37 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
           r.state === 'ARRIVED_CUSTOMER'
             ? 'pink'
             : r.state === 'PICKUP_QUEUE'
-            ? 'amber'
-            : r.state === 'CHARGING'
-            ? 'cyan'
-            : 'green';
+              ? 'amber'
+              : r.state === 'CHARGING'
+                ? 'cyan'
+                : 'green';
       }
 
-      // Update selected robot's glowing 3D chevron route ribbon & destination beacon
+      // Customer-Only Mode visibility enforcement (show ONLY my ordered robot!)
+      if (simState.customerOnlyMode) {
+        r.visual.root.visible = isSelected;
+        if (!isSelected) r.fleetLine.visible = false;
+      } else {
+        r.visual.root.visible = true;
+      }
+
+      // Update selected robot's glowing 3D chevron route ribbon & destination beacon (throttled for 60FPS!)
       if (isSelected) {
         if (r.waypoints && r.wpIndex < r.waypoints.length) {
-          const pts = [{ x: r.visual.root.position.x, z: r.visual.root.position.z }];
-          for (let k = r.wpIndex; k < r.waypoints.length; k++) {
-            pts.push({ x: r.waypoints[k].x, z: r.waypoints[k].z });
-          }
-          const geo = buildPathRibbonGeometry(pts, 0.78 * routeWidthBoost, 0.43, 3.0 * (1 + overviewBoost * 3));
-          activeRouteMesh.geometry.dispose();
-          if (geo) {
-            activeRouteMesh.geometry = geo;
-            activeRouteMesh.visible = true;
-          } else {
-            activeRouteMesh.geometry = new THREE.BufferGeometry();
-            activeRouteMesh.visible = false;
+          if (shouldRebuildRoutes) {
+            const pts = [{ x: r.visual.root.position.x, z: r.visual.root.position.z }];
+            for (let k = r.wpIndex; k < r.waypoints.length; k++) {
+              pts.push({ x: r.waypoints[k].x, z: r.waypoints[k].z });
+            }
+            const geo = buildPathRibbonGeometry(pts, 0.78 * routeWidthBoost, 0.43, 3.0 * (1 + overviewBoost * 3));
+            activeRouteMesh.geometry.dispose();
+            if (geo) {
+              activeRouteMesh.geometry = geo;
+              activeRouteMesh.visible = true;
+            } else {
+              activeRouteMesh.geometry = new THREE.BufferGeometry();
+              activeRouteMesh.visible = false;
+            }
           }
 
           const endWp = r.waypoints[r.waypoints.length - 1];
@@ -1501,8 +1536,7 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
           activeRouteMesh.visible = false;
           destMarkerGroup.visible = false;
         }
-      } else if (Math.floor(simState.simTime * 4) % 4 === r.index % 4) {
-        // Keep all other fleet robots' 3D path ribbons trimmed smoothly behind them
+      } else if (!simState.customerOnlyMode && shouldRebuildRoutes && Math.floor(simState.simTime * 4) % 5 === r.index % 5) {
         updateFleetRouteLine(r, routeWidthBoost);
       }
     }
@@ -1520,6 +1554,7 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     triggerConstructionAhead,
     triggerPedestrianObstacle,
     triggerLowBatteryEmergency,
+    setCustomerOnlyMode,
     update,
   };
 }

@@ -11,9 +11,10 @@ async function bootstrap() {
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingStatus = document.getElementById('loading-status');
 
-  // 1. Initialize WebGLRenderer with ACESFilmic Tone Mapping & Soft PCF Shadows
+  // 1. Initialize WebGLRenderer with Optimized PixelRatio (1.5 desktop / 1.25 mobile) & ACESFilmic Tone Mapping
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const maxDpr = window.innerWidth <= 960 ? 1.25 : 1.5;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -27,6 +28,20 @@ async function bootstrap() {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
+  controls.screenSpacePanning = false; // Pan smoothly along the horizontal ground plane!
+  controls.panSpeed = 1.15;
+  controls.rotateSpeed = 0.72;
+  // PC: Left Click = Pan (카메라 이동), Right Click = Rotate (회전), Wheel = Zoom
+  controls.mouseButtons = {
+    LEFT: THREE.MOUSE.PAN,
+    MIDDLE: THREE.MOUSE.DOLLY,
+    RIGHT: THREE.MOUSE.ROTATE,
+  };
+  // Mobile: 1-Finger Drag = Pan (카메라 이동), 2-Finger Pinch/Twist = Zoom & Rotate (회전)
+  controls.touches = {
+    ONE: THREE.TOUCH.PAN,
+    TWO: THREE.TOUCH.DOLLY_ROTATE,
+  };
   controls.maxPolarAngle = Math.PI * 0.475;
   controls.minDistance = 8;
   controls.maxDistance = 3800;
@@ -298,6 +313,56 @@ async function bootstrap() {
     updateCameraButtons('cam-follow');
     showToast(`🔋 [${r.id}] 배터리 15% 방전 경보! 가장 가까운 무선 충전 스테이션으로 긴급 복귀합니다.`);
   });
+
+  // Sync SSAO checkbox with mobile performance default
+  const chkSsao = document.getElementById('chk-ssao-enable');
+  if (chkSsao) chkSsao.checked = postFX.ssaoPass.userEnabled;
+
+  // 🛍️ 배민·쿠팡이츠 스타일: 내 주문 로봇만 보기 (고객 모드)
+  const btnCustomerMode = document.getElementById('btn-customer-mode');
+  const btnAppCustomerFocus = document.getElementById('btn-app-customer-focus');
+  const mobBtnCustomer = document.getElementById('mob-btn-customer');
+  const customerBanner = document.getElementById('customer-mode-banner');
+
+  function toggleCustomerOnlyMode(forceState = null) {
+    const next = forceState !== null ? forceState : !fleet.simState.customerOnlyMode;
+    const myRobot = fleet.setCustomerOnlyMode(next);
+    document.body.classList.toggle('customer-only', next);
+    btnCustomerMode?.classList.toggle('active', next);
+    btnAppCustomerFocus?.classList.toggle('active', next);
+    mobBtnCustomer?.classList.toggle('active', next);
+    customerBanner?.classList.toggle('hidden', !next);
+
+    if (btnAppCustomerFocus) {
+      btnAppCustomerFocus.textContent = next
+        ? '🔁 전체 관제탑 모드로 돌아가기'
+        : '🔍 내 배달로봇 따라가기';
+    }
+
+    if (next && myRobot) {
+      // Show customer smartphone tracker on desktop, keep 3D clear on mobile (can tap 고객앱 anytime)
+      if (window.innerWidth > 960) setPhoneVisible(true);
+      else setPhoneVisible(false);
+      fleetStatusDrawer.classList.add('hidden');
+      pbrDrawer.classList.add('hidden');
+      leftPanelEl.classList.remove('mobile-open');
+      camTransition = null;
+      cameraMode = 'FOLLOW';
+      controls.enabled = true;
+      fpvHudEl.classList.add('hidden');
+      updateCameraButtons('cam-follow');
+      camera.position.set(myRobot.x - 22, 22, myRobot.z + 24);
+      controls.target.set(myRobot.x, 1.2, myRobot.z);
+      showToast(`🛍️ 고객 모드 활성화! 내 주문을 배달하는 [${myRobot.id}]만 실시간 추적합니다`);
+    } else {
+      showToast('🛰️ 전체 강남 관제탑 모드로 복귀했습니다');
+    }
+  }
+
+  btnCustomerMode?.addEventListener('click', () => toggleCustomerOnlyMode());
+  btnAppCustomerFocus?.addEventListener('click', () => toggleCustomerOnlyMode());
+  mobBtnCustomer?.addEventListener('click', () => toggleCustomerOnlyMode());
+  document.getElementById('btn-exit-customer-mode')?.addEventListener('click', () => toggleCustomerOnlyMode(false));
 
   // Live Robot Fleet Status Dashboard Toggle (Desktop Top Bar + Mobile Top Floating Button)
   const fleetStatusDrawer = document.getElementById('fleet-status-drawer');
@@ -639,8 +704,8 @@ async function bootstrap() {
         sel.state === 'PICKING_UP'
           ? `${curOrder?.store.name || '매장'}에서 음식을 싣고 있어요!`
           : sel.state === 'PICKUP_QUEUE'
-          ? `인기 매장 픽업 대기열에서 순번 대기 중이에요`
-          : `${curOrder?.store.name || '매장'}으로 로봇이 이동 중이에요`;
+            ? `인기 매장 픽업 대기열에서 순번 대기 중이에요`
+            : `${curOrder?.store.name || '매장'}으로 로봇이 이동 중이에요`;
       openBtn.classList.remove('pulse-ready');
       openBtn.textContent = '🔓 적재함 도어 원격 테스트 열기';
     } else if (sel.state === 'TO_DELIVERY') {
@@ -653,8 +718,8 @@ async function bootstrap() {
         sel.signalWaitSec > 0
           ? '횡단보도 보행 신호를 안전하게 기다리고 있어요 🚦'
           : sel.avoidTimer > 0.1
-          ? '전방 보행자를 감지해 안전하게 피해가고 있어요 ⚠️'
-          : '고객님 위치로 안전하게 자율주행 중이에요 🚀';
+            ? '전방 보행자를 감지해 안전하게 피해가고 있어요 ⚠️'
+            : '고객님 위치로 안전하게 자율주행 중이에요 🚀';
       openBtn.classList.remove('pulse-ready');
       openBtn.textContent = '🔓 적재함 도어 원격 테스트 열기';
     } else if (sel.state === 'ARRIVED_CUSTOMER') {
@@ -702,82 +767,93 @@ async function bootstrap() {
   }
 
   function updateWorldLabels(camDist) {
-    // 1. Robot Speech Bubbles
+    const isCustomerOnly = fleet.simState.customerOnlyMode;
+    const selRobot = fleet.robots.find((rb) => rb.id === fleet.simState.selectedRobotId);
+    const myStoreId = selRobot?.orders?.[0]?.store?.id || selRobot?.activeStore?.id || null;
+    const focusX = controls.target.x;
+    const focusZ = controls.target.z;
+
+    // 1. Robot Speech Bubbles (GPU translate3d + dirty text check -> zero DOM layout thrashing!)
     for (const r of fleet.robots) {
       const el = robotLabelEls.get(r.id);
       const isSelected = r.id === fleet.simState.selectedRobotId;
-      if (camDist > 1100 && !isSelected) {
-        el.style.display = 'none';
+      if ((isCustomerOnly && !isSelected) || (camDist > 1100 && !isSelected)) {
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
       const yOff = 2.4 + THREE.MathUtils.clamp((camDist - 120) * 0.015, 0, 12);
       const pos = projectToScreen(r.visual.root.position.x, yOff, r.visual.root.position.z);
       if (!pos) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
-      el.style.display = 'block';
-      el.style.left = `${pos.x}px`;
-      el.style.top = `${pos.y}px`;
-      el.className = `world-label robot-bubble ${r.badgeTone || ''} ${isSelected ? 'selected' : ''}`;
-      el.textContent = `${r.id} | ${r.displayBadge || r.statusText}`;
+      if (el.style.display !== 'block') el.style.display = 'block';
+      el.style.transform = `translate3d(${pos.x | 0}px, ${pos.y | 0}px, 0) translate(-50%, -100%)`;
+      const nextCls = `world-label robot-bubble ${r.badgeTone || ''} ${isSelected ? 'selected' : ''}`;
+      if (el.className !== nextCls) el.className = nextCls;
+      const nextTxt = isCustomerOnly
+        ? `🛍️ 내 배달로봇 | ${r.displayBadge || r.statusText}`
+        : `${r.id} | ${r.displayBadge || r.statusText}`;
+      if (el.textContent !== nextTxt) el.textContent = nextTxt;
     }
 
-    // 2. Store Occupancy Pins (shown at street/mid zoom)
+    // 2. Store Occupancy Pins (in Customer-Only Mode, show ONLY my ordered store!)
     for (const { st, el } of storeLabelEls) {
-      if (camDist > 950) {
-        el.style.display = 'none';
+      const isMyStore = st.id === myStoreId;
+      const dist2 = (st.x - focusX) * (st.x - focusX) + (st.z - focusZ) * (st.z - focusZ);
+      if ((isCustomerOnly && !isMyStore) || camDist > 650 || (!isMyStore && dist2 > 220000)) {
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
       const pos = projectToScreen(st.x, 8.8, st.z);
       if (!pos) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
+      if (el.style.display !== 'block') el.style.display = 'block';
+      el.style.transform = `translate3d(${pos.x | 0}px, ${pos.y | 0}px, 0) translate(-50%, -100%)`;
       const usedBays = st.baySlots.filter((b) => b.occupant !== null).length;
       const qCount = st.waitingQueue.length;
-      el.style.display = 'block';
-      el.style.left = `${pos.x}px`;
-      el.style.top = `${pos.y}px`;
-      el.textContent =
-        qCount > 0
+      const nextTxt = isCustomerOnly
+        ? `🏪 내 주문 매장 · ${st.name}`
+        : qCount > 0
           ? `${st.name} [픽업 ${usedBays}/2 · 대기열 ${qCount}대]`
           : `${st.name} [픽업베이 ${usedBays}/2]`;
+      if (el.textContent !== nextTxt) el.textContent = nextTxt;
     }
 
-    // 3. Individual Real Subway Exits (e.g. 강남역 1번출구 ~ 12번출구) shown at street/mid zoom!
+    // 3. Individual Real Subway Exits (culled by squared distance from focus for 60FPS!)
     for (const { ex, el } of exitLabelEls) {
-      if (camDist > 260) {
-        el.style.display = 'none';
+      const dist2 = (ex.x - focusX) * (ex.x - focusX) + (ex.z - focusZ) * (ex.z - focusZ);
+      if (isCustomerOnly || camDist > 220 || dist2 > 36000) {
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
       const pos = projectToScreen(ex.x, 4.2, ex.z);
       if (!pos) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
-      el.style.display = 'block';
-      el.style.left = `${pos.x}px`;
-      el.style.top = `${pos.y}px`;
+      if (el.style.display !== 'block') el.style.display = 'block';
+      el.style.transform = `translate3d(${pos.x | 0}px, ${pos.y | 0}px, 0) translate(-50%, -100%)`;
     }
 
     // 4. Subway Station Master Labels (shown on wide Gangnam map overview!)
     for (const { st, el } of stationLabelEls) {
-      if (camDist < 260) {
-        el.style.display = 'none';
+      if (camDist < 240) {
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
       const pos = projectToScreen(st.x, 12, st.z);
       if (!pos) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
-      el.style.display = 'block';
-      el.style.left = `${pos.x}px`;
-      el.style.top = `${pos.y}px`;
+      if (el.style.display !== 'block') el.style.display = 'block';
+      el.style.transform = `translate3d(${pos.x | 0}px, ${pos.y | 0}px, 0) translate(-50%, -100%)`;
     }
 
-    // 4. Floating ⭐ 5.0 Delivery Rating Popups
+    // 5. Floating ⭐ 5.0 Delivery Rating Popups
     const activeIds = new Set();
     for (const fr of fleet.floatingRatings) {
       activeIds.add(fr.id);
@@ -794,8 +870,7 @@ async function bootstrap() {
         el.style.display = 'none';
       } else {
         el.style.display = 'block';
-        el.style.left = `${pos.x}px`;
-        el.style.top = `${pos.y}px`;
+        el.style.transform = `translate3d(${pos.x | 0}px, ${pos.y | 0}px, 0) translate(-50%, -100%)`;
         el.style.opacity = String(Math.min(1, fr.ttl));
       }
     }
@@ -904,7 +979,7 @@ async function bootstrap() {
       refreshHUD();
     }
 
-    postFX.composer.render();
+    postFX.renderFrame();
   }
 
   animate();

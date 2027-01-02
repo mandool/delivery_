@@ -65,6 +65,7 @@
           <button id="btn-dispatch-bundle">📦 다건 묶음배차</button>
         </div>
 
+        <button id="btn-customer-mode" class="pill-btn customer-pill">🔍 내 배달로봇 따라가기</button>
         <button id="btn-fleet-status" class="pill-btn accent">📊 로봇 현황</button>
         <button id="btn-heatmap" class="pill-btn">🔥 병목 히트맵</button>
         <button id="btn-pbr-panel" class="pill-btn accent">🎨 PBR 그래픽</button>
@@ -232,6 +233,9 @@
           <button id="btn-app-open-lid" class="app-open-btn">
             🔓 로봇 적재함 문 열기 (3D 도어 제어)
           </button>
+          <button id="btn-app-customer-focus" class="app-focus-btn">
+            🔍 내 배달로봇 따라가기
+          </button>
         </div>
       </div>
     </aside>
@@ -249,11 +253,18 @@
 
     <!-- Mobile / Narrow Screen Floating Bottom Navigation Bar -->
     <nav id="mobile-dock" class="mobile-dock">
-      <button id="mob-btn-controls" class="mob-btn">🎛️ 관제·이벤트</button>
-      <button id="mob-btn-phone" class="mob-btn active">📱 고객 앱</button>
+      <button id="mob-btn-controls" class="mob-btn">🎛️ 관제</button>
+      <button id="mob-btn-customer" class="mob-btn">🔍 따라가기</button>
+      <button id="mob-btn-phone" class="mob-btn">📱 고객앱</button>
       <button id="mob-btn-fpv" class="mob-btn">👁️ 1인칭</button>
       <button id="mob-btn-pbr" class="mob-btn">🎨 PBR</button>
     </nav>
+
+    <!-- Floating Exit Banner when in Customer-Only Mode -->
+    <div id="customer-mode-banner" class="customer-mode-banner hidden">
+      <span>🛍️ <strong>고객 주문 추적 모드</strong> — 내 배달로봇만 실시간 추적 중</span>
+      <button id="btn-exit-customer-mode">전체 관제탑 복귀 ✕</button>
+    </div>
 
     <!-- Bottom Toast Banner for Chaos / Algorithm Events -->
     <div id="event-toast" class="event-toast hidden"></div>
