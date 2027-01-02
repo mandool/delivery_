@@ -221,36 +221,7 @@ export function createRoadGraph(mapData) {
       }
     }
   }
-
-  // Add explicit pedestrian crosswalk connector edges across every signalized intersection
-  // so robots on white sidewalks can smoothly cross from one side of a boulevard to the other via crosswalks!
-  for (const sig of signals) {
-    const nearbyLocal = [];
-    for (const n of nodeList) {
-      const d = Math.hypot(n.x - sig.x, n.z - sig.z);
-      if (d <= sig.radius + 26 && (n.kinds.has('local') || n.kinds.has('street'))) {
-        nearbyLocal.push(n);
-      }
-    }
-    for (let i = 0; i < nearbyLocal.length; i++) {
-      for (let j = i + 1; j < nearbyLocal.length; j++) {
-        const a = nearbyLocal[i];
-        const b = nearbyLocal[j];
-        const dist = Math.hypot(b.x - a.x, b.z - a.z);
-        if (dist > 8 && dist < 64) {
-          const key = edgeKey(a.id, b.id);
-          if (!a.adj.some((e) => e.to === b.id)) {
-            a.adj.push({ to: b.id, dist, kind: 'crosswalk', name: `${sig.name} 횡단보도`, key });
-          }
-          if (!b.adj.some((e) => e.to === a.id)) {
-            b.adj.push({ to: a.id, dist, kind: 'crosswalk', name: `${sig.name} 횡단보도`, key });
-          }
-          nodeToSignal.set(a.id, sig);
-          nodeToSignal.set(b.id, sig);
-        }
-      }
-    }
-  }
+  // (All-pairs diagonal intersection shortcuts removed! Real A <-> B rendered crosswalk edges are injected by gangnamWorld via applyCrosswalkEnforcement.)
 
   /**
    * Evaluates signal state at simulation time `simTime`.
@@ -300,20 +271,13 @@ export function createRoadGraph(mapData) {
   }
 
   /**
-   * Checks if a robot moving along vector (dx, dz) into a signalized intersection must wait at crosswalk
+   * Checks if a robot entering a rendered crosswalk (`cw_A -> cw_B`) must wait for its EXACT LED strip signal.
    */
-  function checkCrosswalkSignal(nodeId, moveDx, moveDz, simTime) {
-    const sig = nodeToSignal.get(nodeId);
+  function checkCrosswalkSignalExact(sig, isAxisA, simTime) {
     if (!sig) return null;
-    const len = Math.hypot(moveDx, moveDz) || 1;
-    const ux = moveDx / len;
-    const uz = moveDz / len;
-    // Project movement direction onto Gangnam EW-tilted axis (Teheran-ro)
-    const dotAxisA = Math.abs(ux * axisCos + uz * axisSin);
-    const isAlongAxisA = dotAxisA >= 0.707;
     const st = getSignalState(sig, simTime);
-    const pedLight = isAlongAxisA ? st.pedA : st.pedB;
-    const remainSec = isAlongAxisA ? st.remainA : st.remainB;
+    const pedLight = isAxisA ? st.pedA : st.pedB;
+    const remainSec = isAxisA ? st.remainA : st.remainB;
     return {
       signal: sig,
       canCross: pedLight === 'GREEN',
@@ -322,25 +286,499 @@ export function createRoadGraph(mapData) {
     };
   }
 
+  function checkCrosswalkSignal(nodeId, moveDx, moveDz, simTime) {
+    const sig = nodeToSignal.get(nodeId);
+    if (!sig) return null;
+    const len = Math.hypot(moveDx, moveDz) || 1;
+    const ux = moveDx / len;
+    const uz = moveDz / len;
+    const dotAxisA = Math.abs(ux * axisCos + uz * axisSin);
+    const isAlongAxisA = dotAxisA >= 0.707;
+    return checkCrosswalkSignalExact(sig, isAlongAxisA, simTime);
+  }
+
   // Dynamic Construction / Roadblock Set
   const blockedEdges = new Map(); // edgeKey -> { key, x, z, u, v, createdAt }
-  let asphaltChecker = null; // Injected by gangnamWorld so waypoints NEVER land on car asphalt!
+  let asphaltChecker = null; // Returns TRUE if (x,z) is SAFE (off asphalt) — legacy name kept for compatibility
+  let exactAsphaltFn = null; // Returns TRUE if (x,z) IS ON major car asphalt within `pad` meters
+  let legalComp = new Set(); // Largest connected component using STRICTLY non-jaywalk edges + rendered crosswalks
+  let legalDeliveryNodes = [];
+  let legalAllNodes = [];
+  let dockNodeSeq = 8000000;
 
   function setAsphaltChecker(fn) {
     asphaltChecker = fn;
   }
 
-  function findPath(startId, goalId, respectBlocks = true) {
+  function segmentTouchesAsphalt(x0, z0, x1, z1, pad = 0.05) {
+    if (!exactAsphaltFn) return false;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const steps = Math.max(4, Math.ceil(len / 2.2));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      if (exactAsphaltFn(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, pad)) return true;
+    }
+    return false;
+  }
+
+  function segmentInteriorTouchesAsphalt(x0, z0, x1, z1, pad = 0.05) {
+    if (!exactAsphaltFn) return false;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const steps = Math.max(4, Math.ceil(len / 2.2));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      if (exactAsphaltFn(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, pad)) return true;
+    }
+    return false;
+  }
+
+  function recomputeLegalComponent() {
+    const seen = new Set();
+    let best = new Set();
+    for (const n of nodeList) {
+      if (seen.has(n.id)) continue;
+      const comp = new Set([n.id]);
+      const q = [n.id];
+      seen.add(n.id);
+      for (let i = 0; i < q.length; i++) {
+        const cur = nodes.get(q[i]);
+        for (const e of cur.adj) {
+          if (e.isJaywalk) continue;
+          if (!seen.has(e.to)) {
+            seen.add(e.to);
+            comp.add(e.to);
+            q.push(e.to);
+          }
+        }
+      }
+      if (comp.size > best.size) best = comp;
+    }
+    legalComp = best;
+    legalAllNodes = [];
+    legalDeliveryNodes = [];
+    for (const id of legalComp) {
+      const n = nodes.get(id);
+      if (!n) continue;
+      if (exactAsphaltFn && !n.isExactCrosswalk && exactAsphaltFn(n.x, n.z, 0.0)) continue;
+      legalAllNodes.push(n);
+      if (
+        Math.abs(n.x) < 2150 &&
+        Math.abs(n.z) < 1380 &&
+        !n.isExactCrosswalk &&
+        (n.kinds.has('local') || n.kinds.has('street') || n.isSidewalkNode)
+      ) {
+        legalDeliveryNodes.push(n);
+      }
+    }
+  }
+
+  /**
+   * Builds a 100% jaywalk-free pedestrian/robot navigation graph:
+   *  1) Marks EVERY existing OSM edge that touches exact car asphalt (`boulevard`, `avenue`, `secondary`, `highway`) as `isJaywalk = true`.
+   *  2) Generates white-sidewalk nodes (`sw_...`) along BOTH outer edges of every boulevard (11.2m) & avenue (8.0m) strictly off asphalt,
+   *     connecting adjacent same-side sidewalk nodes & nearby local street endpoints with non-asphalt edges.
+   *  3) Injects exact straight `A <-> B` graph edges for EVERY rendered crosswalk (carrying exact LED `cwSignal` + `cwIsAxisA` metadata),
+   *     pushing both curb endpoints strictly onto the outer white sidewalk and linking them only to same-side non-asphalt nodes.
+   *  4) Computes the single largest legally-connected component `legalComp`.
+   */
+  function applyCrosswalkEnforcement(isExactAsphaltFn, crosswalkZones = [], majorRoads = []) {
+    exactAsphaltFn = isExactAsphaltFn;
+
+    // Step 1: Mark EVERY existing OSM edge that touches exact car asphalt as jaywalking!
+    for (const node of nodeList) {
+      const nodeOnAsphalt = isExactAsphaltFn(node.x, node.z, 0.0);
+      for (const edge of node.adj) {
+        const nb = nodes.get(edge.to);
+        if (!nb) continue;
+        if (
+          nodeOnAsphalt ||
+          isExactAsphaltFn(nb.x, nb.z, 0.0) ||
+          segmentInteriorTouchesAsphalt(node.x, node.z, nb.x, nb.z, 0.0)
+        ) {
+          edge.isJaywalk = true;
+        }
+      }
+    }
+
+    // Spatial hash helper to make connecting sidewalk / crosswalk nodes super fast!
+    const CELL = 65;
+    const nodeBuckets = new Map();
+    const bucketKey = (cx, cz) => `${cx},${cz}`;
+    const insertIntoBucket = (n) => {
+      const cx = Math.floor(n.x / CELL);
+      const cz = Math.floor(n.z / CELL);
+      const k = bucketKey(cx, cz);
+      let arr = nodeBuckets.get(k);
+      if (!arr) {
+        arr = [];
+        nodeBuckets.set(k, arr);
+      }
+      arr.push(n);
+    };
+    const queryNearby = (x, z, radius) => {
+      const cr = Math.ceil(radius / CELL);
+      const cx0 = Math.floor(x / CELL);
+      const cz0 = Math.floor(z / CELL);
+      const r2 = radius * radius;
+      const out = [];
+      for (let dz = -cr; dz <= cr; dz++) {
+        for (let dx = -cr; dx <= cr; dx++) {
+          const arr = nodeBuckets.get(bucketKey(cx0 + dx, cz0 + dz));
+          if (!arr) continue;
+          for (let i = 0; i < arr.length; i++) {
+            const n = arr[i];
+            const d2 = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+            if (d2 <= r2) out.push({ n, d: Math.sqrt(d2) });
+          }
+        }
+      }
+      return out;
+    };
+
+    // Seed bucket with non-asphalt local/street nodes
+    for (const n of nodeList) {
+      if (!isExactAsphaltFn(n.x, n.z, 0.05)) {
+        insertIntoBucket(n);
+      }
+    }
+
+    const addSafeEdge = (a, b, kind = 'local', extra = null) => {
+      if (a.id === b.id) return false;
+      if (a.adj.some((e) => e.to === b.id)) return true;
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      const k = edgeKey(a.id, b.id);
+      const eAB = { to: b.id, dist, kind, key: k, ...(extra || {}) };
+      const eBA = { to: a.id, dist, kind, key: k, ...(extra || {}) };
+      a.adj.push(eAB);
+      b.adj.push(eBA);
+      return true;
+    };
+
+    // Step 2: Generate outer white sidewalk strip nodes along BOTH sides of every boulevard & avenue!
+    let swSeq = 7000000;
+    const sidewalkNodes = [];
+    for (const r of majorRoads) {
+      const sideDist = r.kind === 'boulevard' ? 11.2 : r.kind === 'avenue' || r.kind === 'secondary' ? 8.0 : 0;
+      if (sideDist === 0) continue;
+      for (const side of [-1, 1]) {
+        let prevSw = null;
+        for (let i = 1; i < r.pts.length; i++) {
+          const x0 = r.pts[i - 1][0];
+          const z0 = r.pts[i - 1][1];
+          const x1 = r.pts[i][0];
+          const z1 = r.pts[i][1];
+          const segLen = Math.hypot(x1 - x0, z1 - z0);
+          if (segLen < 4) continue;
+          const nx = (-(z1 - z0) / segLen) * side;
+          const nz = ((x1 - x0) / segLen) * side;
+          const samples = Math.max(1, Math.ceil(segLen / 28));
+          for (let s = 0; s <= samples; s++) {
+            const t = s / samples;
+            const sx = x0 + (x1 - x0) * t + nx * sideDist;
+            const sz = z0 + (z1 - z0) * t + nz * sideDist;
+            if (Math.abs(sx) > 2280 || Math.abs(sz) > 1480) {
+              prevSw = null;
+              continue;
+            }
+            // Keep ONLY points strictly on the visible white sidewalk (outside car asphalt by >= 0.6m)
+            if (isExactAsphaltFn(sx, sz, 0.6)) {
+              prevSw = null;
+              continue;
+            }
+            // Deduplicate dense sidewalk points on the same curb
+            const dup = queryNearby(sx, sz, 11).some(
+              ({ n }) => n.isSidewalkNode && !segmentTouchesAsphalt(sx, sz, n.x, n.z, 0.1)
+            );
+            if (dup) {
+              const near = queryNearby(sx, sz, 11)
+                .filter(({ n }) => n.isSidewalkNode && !segmentTouchesAsphalt(sx, sz, n.x, n.z, 0.1))
+                .sort((a, b) => a.d - b.d)[0];
+              if (near && prevSw && !segmentTouchesAsphalt(prevSw.x, prevSw.z, near.n.x, near.n.z, 0.1)) {
+                addSafeEdge(prevSw, near.n, 'sidewalk');
+              }
+              prevSw = near ? near.n : null;
+              continue;
+            }
+            const id = `sw_${swSeq++}`;
+            const swNode = {
+              id,
+              x: sx,
+              z: sz,
+              adj: [],
+              kinds: new Set(['sidewalk']),
+              names: new Set([r.name || '인도']),
+              isSidewalkNode: true,
+            };
+            nodes.set(id, swNode);
+            nodeList.push(swNode);
+            sidewalkNodes.push(swNode);
+            insertIntoBucket(swNode);
+
+            if (prevSw && Math.hypot(swNode.x - prevSw.x, swNode.z - prevSw.z) < 48 && !segmentTouchesAsphalt(prevSw.x, prevSw.z, swNode.x, swNode.z, 0.1)) {
+              addSafeEdge(prevSw, swNode, 'sidewalk');
+            }
+            prevSw = swNode;
+          }
+        }
+      }
+    }
+
+    // Link sidewalk nodes around block corners & into intersecting white alleys (strictly off asphalt!)
+    for (const sw of sidewalkNodes) {
+      const cands = queryNearby(sw.x, sw.z, 46);
+      cands.sort((a, b) => a.d - b.d);
+      let swLinks = 0;
+      let localLinks = 0;
+      for (const { n, d } of cands) {
+        if (n.id === sw.id || d < 1.0) continue;
+        if (n.isSidewalkNode) {
+          if (swLinks < 4 && !segmentTouchesAsphalt(sw.x, sw.z, n.x, n.z, 0.1)) {
+            addSafeEdge(sw, n, 'sidewalk');
+            swLinks++;
+          }
+        } else if (!n.isExactCrosswalk && localLinks < 3 && d < 42) {
+          if (!segmentTouchesAsphalt(sw.x, sw.z, n.x, n.z, 0.1)) {
+            addSafeEdge(sw, n, 'local');
+            localLinks++;
+          }
+        }
+        if (swLinks >= 4 && localLinks >= 3) break;
+      }
+    }
+
+    // Step 3: Add exact A <-> B rendered crosswalk nodes & edges for ALL rendered crosswalks!
+    // Push curb endpoints outward onto the visible white sidewalk so robots wait on the curb, not inside asphalt.
+    let cwNodeSeq = 9000000;
+    const addedCurbNodes = [];
+
+    for (const cw of crosswalkZones) {
+      const vx = cw.bx - cw.ax;
+      const vz = cw.bz - cw.az;
+      const vl = Math.hypot(vx, vz) || 1;
+      const ux = vx / vl;
+      const uz = vz / vl;
+
+      let ax = cw.ax;
+      let az = cw.az;
+      for (let push = 0; push < 6 && isExactAsphaltFn(ax, az, 0.65); push++) {
+        ax -= ux * 0.9;
+        az -= uz * 0.9;
+      }
+      let bx = cw.bx;
+      let bz = cw.bz;
+      for (let push = 0; push < 6 && isExactAsphaltFn(bx, bz, 0.65); push++) {
+        bx += ux * 0.9;
+        bz += uz * 0.9;
+      }
+
+      const idA = `cw_${cwNodeSeq++}`;
+      const idB = `cw_${cwNodeSeq++}`;
+      const nodeA = {
+        id: idA,
+        x: ax,
+        z: az,
+        adj: [],
+        kinds: new Set(['crosswalk']),
+        names: new Set(['횡단보도']),
+        isExactCrosswalk: true,
+        cwSignal: cw.signal,
+        cwIsAxisA: cw.isAxisA,
+      };
+      const nodeB = {
+        id: idB,
+        x: bx,
+        z: bz,
+        adj: [],
+        kinds: new Set(['crosswalk']),
+        names: new Set(['횡단보도']),
+        isExactCrosswalk: true,
+        cwSignal: cw.signal,
+        cwIsAxisA: cw.isAxisA,
+      };
+      nodes.set(idA, nodeA);
+      nodes.set(idB, nodeB);
+      nodeList.push(nodeA, nodeB);
+      nodeToSignal.set(idA, cw.signal);
+      nodeToSignal.set(idB, cw.signal);
+      insertIntoBucket(nodeA);
+      insertIntoBucket(nodeB);
+      addedCurbNodes.push(nodeA, nodeB);
+
+      // Update cw endpoints to match pushed white-sidewalk curb coords
+      cw.ax = ax;
+      cw.az = az;
+      cw.bx = bx;
+      cw.bz = bz;
+
+      addSafeEdge(nodeA, nodeB, 'crosswalk', {
+        isLegalCrosswalk: true,
+        cwSignal: cw.signal,
+        cwIsAxisA: cw.isAxisA,
+      });
+
+      // Connect each curb STRICTLY to nearby SAME-SIDE non-asphalt nodes (never crossing asphalt!)
+      for (const curb of [nodeA, nodeB]) {
+        const cands = queryNearby(curb.x, curb.z, 72)
+          .filter(({ n, d }) => n.id !== idA && n.id !== idB && d > 0.8 && !segmentInteriorTouchesAsphalt(curb.x, curb.z, n.x, n.z, 0.1))
+          .sort((a, b) => a.d - b.d);
+        for (const { n } of cands.slice(0, 6)) {
+          addSafeEdge(curb, n, 'sidewalk');
+        }
+      }
+    }
+
+    // Also link nearby crosswalk curbs on the SAME sidewalk plaza (corner-to-corner turn without touching asphalt!)
+    for (let i = 0; i < addedCurbNodes.length; i++) {
+      const a = addedCurbNodes[i];
+      const cands = queryNearby(a.x, a.z, 78);
+      for (const { n, d } of cands) {
+        if (!n.isExactCrosswalk || n.id === a.id || d < 1.5) continue;
+        if (!segmentInteriorTouchesAsphalt(a.x, a.z, n.x, n.z, 0.1)) {
+          addSafeEdge(a, n, 'sidewalk');
+        }
+      }
+    }
+
+    recomputeLegalComponent();
+  }
+
+  /**
+   * Attaches a store or charger patio coordinate directly into the largest legal component `legalComp`
+   * using ONLY non-asphalt same-side edges! Fixes stores like Five Guys whose nearest OSM local street was across a boulevard.
+   */
+  function attachLegalDockNode(prefix, x, z) {
+    // Check if (x, z) itself is on asphalt — if so nudge slightly out to nearest safe sidewalk spot
+    let dx = x;
+    let dz = z;
+    if (exactAsphaltFn && exactAsphaltFn(dx, dz, 0.4)) {
+      let moved = false;
+      for (let r = 2; r <= 32 && !moved; r += 2) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+          const tx = x + Math.cos(a) * r;
+          const tz = z + Math.sin(a) * r;
+          if (!exactAsphaltFn(tx, tz, 0.5)) {
+            dx = tx;
+            dz = tz;
+            moved = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // First look for nearest legal node reachable WITHOUT crossing any asphalt
+    const sameSideCandidates = [];
+    for (let i = 0; i < legalAllNodes.length; i++) {
+      const n = legalAllNodes[i];
+      if (n.isExactCrosswalk) continue;
+      const dist = Math.hypot(n.x - dx, n.z - dz);
+      if (dist < 140) {
+        sameSideCandidates.push({ n, dist });
+      }
+    }
+    sameSideCandidates.sort((a, b) => a.dist - b.dist);
+
+    const safeLinks = [];
+    for (const c of sameSideCandidates) {
+      if (!segmentTouchesAsphalt(dx, dz, c.n.x, c.n.z, 0.05)) {
+        safeLinks.push(c);
+        if (safeLinks.length >= 4) break;
+      }
+    }
+
+    if (safeLinks.length > 0) {
+      const id = `${prefix}_${dockNodeSeq++}`;
+      const dockNode = {
+        id,
+        x: dx,
+        z: dz,
+        adj: [],
+        kinds: new Set(['sidewalk']),
+        names: new Set(['매장 도킹']),
+        isDockNode: true,
+      };
+      nodes.set(id, dockNode);
+      nodeList.push(dockNode);
+      for (const { n, dist } of safeLinks) {
+        const k = edgeKey(id, n.id);
+        dockNode.adj.push({ to: n.id, dist, kind: 'sidewalk', key: k });
+        n.adj.push({ to: id, dist, kind: 'sidewalk', key: k });
+      }
+      legalComp.add(id);
+      legalAllNodes.push(dockNode);
+      return dockNode;
+    }
+
+    // Fallback: widen search to any node in legalComp on same side (no asphalt crossing)
+    for (let i = 0; i < legalAllNodes.length; i++) {
+      const n = legalAllNodes[i];
+      if (Math.hypot(n.x - dx, n.z - dz) < 350 && !segmentTouchesAsphalt(dx, dz, n.x, n.z, 0.05)) {
+        const id = `${prefix}_${dockNodeSeq++}`;
+        const dockNode = {
+          id,
+          x: dx,
+          z: dz,
+          adj: [],
+          kinds: new Set(['sidewalk']),
+          names: new Set(['매장 도킹']),
+          isDockNode: true,
+        };
+        nodes.set(id, dockNode);
+        nodeList.push(dockNode);
+        const dist = Math.hypot(n.x - dx, n.z - dz);
+        const k = edgeKey(id, n.id);
+        dockNode.adj.push({ to: n.id, dist, kind: 'sidewalk', key: k });
+        n.adj.push({ to: id, dist, kind: 'sidewalk', key: k });
+        legalComp.add(id);
+        legalAllNodes.push(dockNode);
+        return dockNode;
+      }
+    }
+
+    // Absolute last resort: return nearest existing node INSIDE legalComp (still guaranteed jaywalk-free routing!)
+    return findNearestLegalNode(dx, dz);
+  }
+
+  function findNearestLegalNode(x, z, requireSameSide = true) {
+    const pool = legalAllNodes.length > 0 ? legalAllNodes : nodeList;
+    let bestSame = null;
+    let bestSameD2 = Infinity;
+    let bestAny = null;
+    let bestAnyD2 = Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const n = pool[i];
+      const dx = n.x - x;
+      const dz = n.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestAnyD2) {
+        bestAnyD2 = d2;
+        bestAny = n;
+      }
+      if (requireSameSide && d2 < bestSameD2 && d2 < 220 * 220 && !segmentTouchesAsphalt(x, z, n.x, n.z, 0.05)) {
+        bestSameD2 = d2;
+        bestSame = n;
+      }
+    }
+    return bestSame || bestAny;
+  }
+
+  /**
+   * STRICT JAYWALK-FREE A* PATHFINDER:
+   * Never traverses ANY edge marked `isJaywalk`! Every route stays 100% on white sidewalks,
+   * white neighborhood alleys, and rendered crosswalks (`cw_A <-> cw_B`).
+   */
+  function findPath(startId, goalId, respectBlocks = true, routeSeed = 0) {
     if (!nodes.has(startId) || !nodes.has(goalId)) return null;
     if (startId === goalId) {
       const n = nodes.get(startId);
-      return [{ id: n.id, x: n.x, z: n.z, kind: 'local' }];
+      return [{ id: n.id, x: n.x, z: n.z, kind: 'local', isExactCrosswalk: !!n.isExactCrosswalk }];
     }
 
     const goal = nodes.get(goalId);
     const gScore = new Map([[startId, 0]]);
     const cameFrom = new Map();
     const cameKind = new Map();
+    const cameEdge = new Map();
     const closed = new Set();
     const open = new MinHeap();
 
@@ -357,11 +795,17 @@ export function createRoadGraph(mapData) {
         let curr = goalId;
         while (curr !== undefined) {
           const nd = nodes.get(curr);
+          const ed = cameEdge.get(curr);
           path.push({
             id: nd.id,
             x: nd.x,
             z: nd.z,
             kind: cameKind.get(curr) || 'local',
+            isExactCrosswalk: !!nd.isExactCrosswalk,
+            isSidewalkNode: !!nd.isSidewalkNode,
+            isDockNode: !!nd.isDockNode,
+            cwSignal: ed?.cwSignal || null,
+            cwIsAxisA: ed?.cwIsAxisA,
           });
           curr = cameFrom.get(curr);
         }
@@ -376,26 +820,29 @@ export function createRoadGraph(mapData) {
 
       for (const edge of curNode.adj) {
         if (closed.has(edge.to)) continue;
-        // Allow crosswalk crossings at signalized intersections, while strictly blocking long car-road cruising!
-        const isShortCrosswalk =
-          edge.kind === 'crosswalk' ||
-          (edge.dist < 42 && (nodeToSignal.has(curId) || nodeToSignal.has(edge.to)));
+        // ABSOLUTE BAN on jaywalking — NEVER traverse asphalt outside a rendered crosswalk!
+        if (edge.isJaywalk) continue;
+
         let penalty = 1.0;
-        if (edge.kind === 'crosswalk') {
-          penalty = 1.15;
-        } else if (edge.kind === 'boulevard') {
-          penalty = isShortCrosswalk ? 2.0 : 85.0;
-        } else if (edge.kind === 'avenue' || edge.kind === 'secondary') {
-          penalty = isShortCrosswalk ? 1.6 : 45.0;
+        if (edge.isLegalCrosswalk || edge.kind === 'crosswalk') {
+          const h = Math.abs(Math.sin((curId.length * 31 + edge.dist * 17 + routeSeed * 97) * 0.713));
+          penalty = 1.05 + h * 0.9;
+        } else if (edge.kind === 'sidewalk') {
+          const h = Math.abs(Math.sin((edge.dist * 11.3 + routeSeed * 41.7) * 0.83));
+          penalty = 1.0 + h * 0.35;
+        } else if (routeSeed > 0) {
+          const h = Math.abs(Math.sin((edge.dist * 13.7 + routeSeed * 53.1) * 0.91));
+          penalty = 1.0 + h * 0.45;
         }
         if (respectBlocks && blockedEdges.has(edge.key)) {
-          penalty = 500.0; // Huge cost forces A* detour around construction block!
+          penalty = 500.0;
         }
         const tentativeG = curG + edge.dist * penalty;
         if (tentativeG < (gScore.get(edge.to) ?? Infinity)) {
           gScore.set(edge.to, tentativeG);
           cameFrom.set(edge.to, curId);
           cameKind.set(edge.to, edge.kind);
+          cameEdge.set(edge.to, edge);
           const nxt = nodes.get(edge.to);
           const h = Math.hypot(goal.x - nxt.x, goal.z - nxt.z);
           open.push({ id: edge.to, f: tentativeG + h });
@@ -406,93 +853,61 @@ export function createRoadGraph(mapData) {
   }
 
   /**
-   * Offsets centerline road graph nodes strictly onto the outer pedestrian sidewalk / white path
-   * and verifies against `asphaltChecker` so robots NEVER ride inside major car lanes!
+   * Keeps crosswalk, white sidewalk, and dock nodes at their exact validated coordinates!
+   * Only nudges interior `local`/`street` nodes slightly right IF the shifted point remains strictly off asphalt.
    */
   function buildSidewalkOffsetWaypoints(rawNodes) {
     if (rawNodes.length < 2) return rawNodes;
     const out = [];
     for (let i = 0; i < rawNodes.length; i++) {
-      const prev = rawNodes[Math.max(0, i - 1)];
-      const next = rawNodes[Math.min(rawNodes.length - 1, i + 1)];
-      let dx = next.x - prev.x;
-      let dz = next.z - prev.z;
-      const len = Math.hypot(dx, dz) || 1;
-      dx /= len;
-      dz /= len;
-      const rx = -dz;
-      const rz = dx;
-      const kind = rawNodes[i].kind;
+      const rn = rawNodes[i];
+      let wx = rn.x;
+      let wz = rn.z;
 
-      let wx = rawNodes[i].x;
-      let wz = rawNodes[i].z;
-
-      if (kind === 'local' || kind === 'street') {
-        // White local/street pedestrian paths: drive cleanly along the right edge of the white path!
-        wx = rawNodes[i].x + rx * 1.4;
-        wz = rawNodes[i].z + rz * 1.4;
-      } else if (nodeToSignal.has(rawNodes[i].id)) {
-        // Crossing through a signalized intersection: align cleanly onto the crosswalk line!
-        const sig = nodeToSignal.get(rawNodes[i].id);
-        const crossDist = sig.isHero ? 21.0 : 12.5;
-        const relX = rawNodes[i].x - sig.x;
-        const relZ = rawNodes[i].z - sig.z;
-        // Snap onto nearest of the 4 intersection crosswalk lanes around sig
-        const localA = relX * axisCos + relZ * axisSin;
-        const localB = -relX * axisSin + relZ * axisCos;
-        const snapA = Math.abs(localA) >= Math.abs(localB) ? (localA >= 0 ? crossDist : -crossDist) : Math.max(-crossDist, Math.min(crossDist, localA));
-        const snapB = Math.abs(localB) > Math.abs(localA) ? (localB >= 0 ? crossDist : -crossDist) : Math.max(-crossDist, Math.min(crossDist, localB));
-        wx = sig.x + snapA * axisCos - snapB * axisSin;
-        wz = sig.z + snapA * axisSin + snapB * axisCos;
-      } else {
-        // Major boulevard/avenue: test outer sidewalk distances on BOTH sides and pick one 100% outside car asphalt!
-        const tryOffsets =
-          kind === 'boulevard'
-            ? [11.4, -11.4, 14.5, -14.5, 18.0, -18.0, 22.0, -22.0]
-            : [8.2, -8.2, 10.5, -10.5, 13.5, -13.5];
-
-        let placed = false;
-        if (asphaltChecker) {
-          for (const off of tryOffsets) {
-            const cx = rawNodes[i].x + rx * off;
-            const cz = rawNodes[i].z + rz * off;
-            if (asphaltChecker(cx, cz, 1.8)) {
-              wx = cx;
-              wz = cz;
-              placed = true;
-              break;
-            }
-          }
-        }
-        if (!placed) {
-          const fallback = kind === 'boulevard' ? 11.4 : 8.2;
-          wx = rawNodes[i].x + rx * fallback;
-          wz = rawNodes[i].z + rz * fallback;
+      if (!rn.isExactCrosswalk && !rn.isSidewalkNode && !rn.isDockNode && (rn.kind === 'local' || rn.kind === 'street')) {
+        const prev = rawNodes[Math.max(0, i - 1)];
+        const next = rawNodes[Math.min(rawNodes.length - 1, i + 1)];
+        let dx = next.x - prev.x;
+        let dz = next.z - prev.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const rx = -dz / len;
+        const rz = dx / len;
+        const cx = rn.x + rx * 1.1;
+        const cz = rn.z + rz * 1.1;
+        if (!exactAsphaltFn || !exactAsphaltFn(cx, cz, 0.45)) {
+          wx = cx;
+          wz = cz;
         }
       }
 
       out.push({
-        id: rawNodes[i].id,
-        rawX: rawNodes[i].x,
-        rawZ: rawNodes[i].z,
+        id: rn.id,
+        rawX: rn.x,
+        rawZ: rn.z,
         x: wx,
         z: wz,
-        kind,
+        kind: rn.kind,
+        isExactCrosswalk: !!rn.isExactCrosswalk,
+        isSidewalkNode: !!rn.isSidewalkNode,
+        isDockNode: !!rn.isDockNode,
+        cwSignal: rn.cwSignal || null,
+        cwIsAxisA: rn.cwIsAxisA,
       });
     }
     return out;
   }
 
   function pickRandomDeliveryNode(nearX = null, nearZ = null, minDist = 180, maxDist = 1400) {
-    for (let attempt = 0; attempt < 60; attempt++) {
-      const n = localAndAvenueNodes[Math.floor(Math.random() * localAndAvenueNodes.length)];
+    const pool = legalDeliveryNodes.length > 0 ? legalDeliveryNodes : localAndAvenueNodes;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const n = pool[Math.floor(Math.random() * pool.length)];
       if (nearX !== null && nearZ !== null) {
         const d = Math.hypot(n.x - nearX, n.z - nearZ);
         if (d < minDist || d > maxDist) continue;
       }
       return n;
     }
-    return localAndAvenueNodes[Math.floor(Math.random() * localAndAvenueNodes.length)];
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   return {
@@ -502,11 +917,17 @@ export function createRoadGraph(mapData) {
     nodeToSignal,
     blockedEdges,
     findNearestNode,
+    findNearestLegalNode,
+    attachLegalDockNode,
     findPath,
     setAsphaltChecker,
+    applyCrosswalkEnforcement,
     getSignalState,
     checkCrosswalkSignal,
+    checkCrosswalkSignalExact,
     pickRandomDeliveryNode,
+    segmentTouchesAsphalt,
+    getLegalComponent: () => legalComp,
     GANGNAM_AXIS_RAD,
   };
 }

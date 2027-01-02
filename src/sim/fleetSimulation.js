@@ -504,15 +504,12 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
 
   for (let i = 0; i < ROBOT_COUNT; i++) {
     const store = world.stores[i % world.stores.length];
-    const startNode =
-      i === 0
-        ? roadGraph.nodes.get(world.stores[0].nodeId)
-        : roadGraph.findNearestNode(store.x + (i % 3) * 14, store.z + 12, Infinity, true);
+    const startNode = roadGraph.nodes.get(store.nodeId) || roadGraph.findNearestLegalNode(store.x, store.z);
 
     const visual = instantiateRobotModel();
-    const sx = i === 0 ? world.stores[0].x - 3.5 : startNode.x;
-    const sz = i === 0 ? world.stores[0].z + 14.5 : startNode.z;
-    visual.root.position.set(sx, 0.12, sz);
+    const sx = startNode ? startNode.x : store.queueSlots[0].x;
+    const sz = startNode ? startNode.z : store.queueSlots[0].z;
+    visual.root.position.set(sx, 0.16, sz);
     simGroup.add(visual.root);
 
     // Clearly visible 3D Route Ribbon Mesh for each robot
@@ -628,21 +625,32 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
   }
 
   function setRobotPathToNode(robot, targetNodeId, exactEndPos = null) {
-    const startNode = roadGraph.findNearestNode(robot.x, robot.z, Infinity, true);
+    const startNode = roadGraph.findNearestLegalNode(robot.x, robot.z, true);
     if (!startNode) return false;
     robot.currentNodeId = startNode.id;
-    const path = roadGraph.findPath(startNode.id, targetNodeId, true) || [
-      { id: targetNodeId, x: exactEndPos?.x ?? startNode.x, z: exactEndPos?.z ?? startNode.z },
-    ];
+    const routeSeed = robot.index * 17 + simState.orderSeq + Math.floor(simState.simTime * 0.2);
+    const path = roadGraph.findPath(startNode.id, targetNodeId, true, routeSeed);
+    if (!path || path.length === 0) {
+      // Never draw a cross-asphalt straight fallback line!
+      robot.waypoints = [{ id: startNode.id, x: startNode.x, z: startNode.z, kind: 'sidewalk', isSidewalkNode: true }];
+      robot.wpIndex = 0;
+      updateFleetRouteLine(robot);
+      return false;
+    }
     if (exactEndPos) {
-      path.push({
-        id: targetNodeId,
-        rawX: exactEndPos.x,
-        rawZ: exactEndPos.z,
-        x: exactEndPos.x,
-        z: exactEndPos.z,
-        kind: 'dock',
-      });
+      const lastWp = path[path.length - 1];
+      // Only append exact dock/pad coordinate if the straight connector stays strictly off car asphalt!
+      if (!roadGraph.segmentTouchesAsphalt(lastWp.x, lastWp.z, exactEndPos.x, exactEndPos.z, 0.1)) {
+        path.push({
+          id: targetNodeId,
+          rawX: exactEndPos.x,
+          rawZ: exactEndPos.z,
+          x: exactEndPos.x,
+          z: exactEndPos.z,
+          kind: 'dock',
+          isDockNode: true,
+        });
+      }
     }
     robot.waypoints = path;
     robot.wpIndex = 0;
@@ -1026,12 +1034,11 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
     return r;
   }
 
-  // Seed initial bustling Gangnam orders right at startup (especially around 강남 브루 카페 so Gangnam Station corner is immediately alive!)
+  // Seed diverse initial Gangnam orders across many different stores & districts so robots fan out across all crosswalks!
   createOrder(world.stores[0]);
   createOrder(world.stores[0]);
-  createOrder(world.stores[0]); // Creates immediate 2-bay docking + 1 queued robot right at 강남 브루 카페!
-  for (let i = 1; i < 10; i++) {
-    createOrder(world.stores[i % world.stores.length]);
+  for (let i = 1; i < 16; i++) {
+    createOrder(world.stores[(i * 2) % world.stores.length]);
   }
   runDispatchCycle();
 
@@ -1284,9 +1291,17 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
           const dirZ = dz / dist;
           const desiredHeading = Math.atan2(dirX, dirZ);
 
-          // A) Check Crosswalk Traffic Light Signal ahead!
-          if (target.id && dist < 17 && dist > 2.2) {
-            const sigCheck = roadGraph.checkCrosswalkSignal(target.id, dirX, dirZ, simState.simTime);
+          // A) Check Traffic Light Signal using EXACT ground LED metadata (`cwSignal`, `cwIsAxisA`)
+          //    ONLY when actually stepping onto a real rendered crosswalk (`cw_A -> cw_B`)!
+          const prevWp = r.wpIndex > 0 ? r.waypoints[r.wpIndex - 1] : null;
+          const isEnteringCrosswalk =
+            prevWp && prevWp.isExactCrosswalk && target.isExactCrosswalk && target.kind === 'crosswalk';
+          const distFromCurb = prevWp ? Math.hypot(r.x - prevWp.x, r.z - prevWp.z) : 99;
+
+          if (isEnteringCrosswalk && distFromCurb < 3.6) {
+            const sigCheck = target.cwSignal
+              ? roadGraph.checkCrosswalkSignalExact(target.cwSignal, target.cwIsAxisA, simState.simTime)
+              : roadGraph.checkCrosswalkSignal(target.id, dirX, dirZ, simState.simTime);
             if (sigCheck && !sigCheck.canCross) {
               isWaitingSignal = true;
               if (r.signalWaitSec === 0) {
@@ -1368,15 +1383,22 @@ export async function createFleetSimulation(scene, world, roadGraph, pbr) {
               }
             }
 
-            if (obsSide !== 0) {
-              isDodgingObstacle = true;
-              // Keep lateral swerve within sidewalk width so robot stays safely on the sidewalk!
-              targetLateral = obsSide * 1.15;
-              if (r.avoidTimer <= 0.05) {
-                simState.metrics.obstacleDodges++;
-                pushRobotNotification(r, '⚠️ LiDAR 전방 보행자/장애물 감지 — 인도 안전 회피 기동 수행!');
+            if (obsSide !== 0 && !isEnteringCrosswalk) {
+              const candLat = obsSide * 1.1;
+              const rightX = Math.cos(desiredHeading);
+              const rightZ = -Math.sin(desiredHeading);
+              const swX = r.x + rightX * candLat;
+              const swZ = r.z + rightZ * candLat;
+              // Never swerve sideways off the sidewalk onto major car asphalt!
+              if (!world.isExactCarAsphalt || !world.isExactCarAsphalt(swX, swZ, 0.35)) {
+                isDodgingObstacle = true;
+                targetLateral = candLat;
+                if (r.avoidTimer <= 0.05) {
+                  simState.metrics.obstacleDodges++;
+                  pushRobotNotification(r, '⚠️ LiDAR 전방 보행자/장애물 감지 — 인도 안전 회피 기동 수행!');
+                }
+                r.avoidTimer = 1.1;
               }
-              r.avoidTimer = 1.1;
             }
           }
 

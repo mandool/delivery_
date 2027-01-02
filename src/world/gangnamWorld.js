@@ -476,20 +476,60 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     worldGroup.add(m);
   }
 
-  // Register strict major-car-road occupancy checker into roadGraph so robots NEVER drive inside car boulevards/avenues!
-  const majorCarOccupancy = createOccupancyGrid(mapW + 400, mapH + 400, 2.5);
+  // Build centimeter-accurate spatially-bucketed major car asphalt checker matching the EXACT rendered road ribbon widths!
+  const ASPHALT_CELL = 50;
+  const asphaltBuckets = new Map();
+  const majorAsphaltRoads = [];
   for (const r of mapData.roads) {
-    if (r.kind === 'boulevard' || r.kind === 'highway' || r.kind === 'highway_link') {
-      for (let i = 1; i < r.pts.length; i++) {
-        majorCarOccupancy.markSegment(r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1], 9.8, 1);
-      }
-    } else if (r.kind === 'avenue' || r.kind === 'secondary') {
-      for (let i = 1; i < r.pts.length; i++) {
-        majorCarOccupancy.markSegment(r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1], 7.0, 1);
+    let hw = 0;
+    if (r.kind === 'highway' || r.kind === 'highway_link') hw = 11.5;
+    else if (r.kind === 'boulevard') hw = 9.4;
+    else if (r.kind === 'avenue' || r.kind === 'secondary') hw = 6.6;
+    else continue;
+    majorAsphaltRoads.push(r);
+    for (let i = 1; i < r.pts.length; i++) {
+      const x0 = r.pts[i - 1][0];
+      const z0 = r.pts[i - 1][1];
+      const x1 = r.pts[i][0];
+      const z1 = r.pts[i][1];
+      const seg = [x0, z0, x1, z1, hw];
+      const minX = Math.floor((Math.min(x0, x1) - hw - 4) / ASPHALT_CELL);
+      const maxX = Math.floor((Math.max(x0, x1) + hw + 4) / ASPHALT_CELL);
+      const minZ = Math.floor((Math.min(z0, z1) - hw - 4) / ASPHALT_CELL);
+      const maxZ = Math.floor((Math.max(z0, z1) + hw + 4) / ASPHALT_CELL);
+      for (let cz = minZ; cz <= maxZ; cz++) {
+        for (let cx = minX; cx <= maxX; cx++) {
+          const k = `${cx},${cz}`;
+          let arr = asphaltBuckets.get(k);
+          if (!arr) {
+            arr = [];
+            asphaltBuckets.set(k, arr);
+          }
+          arr.push(seg);
+        }
       }
     }
   }
-  roadGraph.setAsphaltChecker((x, z, rad) => majorCarOccupancy.isAreaFree(x, z, rad));
+
+  function isExactCarAsphalt(wx, wz, pad = 0.0) {
+    const k = `${Math.floor(wx / ASPHALT_CELL)},${Math.floor(wz / ASPHALT_CELL)}`;
+    const arr = asphaltBuckets.get(k);
+    if (!arr) return false;
+    for (let i = 0; i < arr.length; i++) {
+      const s = arr[i];
+      const dx = s[2] - s[0];
+      const dz = s[3] - s[1];
+      const l2 = dx * dx + dz * dz || 1;
+      let t = ((wx - s[0]) * dx + (wz - s[1]) * dz) / l2;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const dist = Math.hypot(wx - (s[0] + t * dx), wz - (s[1] + t * dz));
+      if (dist < s[4] + pad) return true;
+    }
+    return false;
+  }
+
+  roadGraph.setAsphaltChecker((x, z, rad = 0) => !isExactCarAsphalt(x, z, rad));
 
   // 4. Reserve Hero Corner Plazas for 32 Detailed 3D Pickup Stores across Gangnam!
   const aBase = roadGraph.GANGNAM_AXIS_RAD;
@@ -632,8 +672,8 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
   }
 
   // 5. Signalized Intersections & Mid-Block Straight Crosswalks (Built BEFORE subway exits so no exit ever overlaps a crosswalk!):
-  //    Every single crosswalk stripe & green robot strip is strictly masked to real car asphalt (`isCarAsphalt`) + curb-to-curb checked!
-  const isCarAsphalt = (wx, wz) => !majorCarOccupancy.isAreaFree(wx, wz, 1.0);
+  //    Every single crosswalk stripe & green/red robot LED strip is strictly masked to exact rendered car asphalt (`isCarAsphalt`) + curb-to-curb checked!
+  const isCarAsphalt = (wx, wz) => isExactCarAsphalt(wx, wz, 0.0);
   const crosswalkZones = [];
   const signalVisuals = [];
   for (let si = 0; si < roadGraph.signals.length; si++) {
@@ -709,6 +749,27 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
       if (Math.hypot(x - px, z - pz) < minD) return true;
     }
     return false;
+  }
+
+  // Enforce strict anti-jaywalking: block all non-crosswalk asphalt crossings, build white sidewalk graph along all boulevards/avenues,
+  // and inject exact A <-> B rendered crosswalk edges!
+  roadGraph.applyCrosswalkEnforcement(isExactCarAsphalt, crosswalkZones, majorAsphaltRoads);
+
+  // Re-attach EVERY store (including Five Guys Gangnam!) & charging station directly to a SAME-SIDE non-asphalt dock node in the legal component!
+  for (const st of stores) {
+    // Ensure queueSlots[0] itself sits safely off asphalt
+    let q0 = st.queueSlots[0];
+    if (isExactCarAsphalt(q0.x, q0.z, 0.4)) {
+      q0 = { x: st.x, z: st.z };
+      st.queueSlots[0] = q0;
+    }
+    const dockNode = roadGraph.attachLegalDockNode(`store_dock_${st.id}`, q0.x, q0.z);
+    st.nodeId = dockNode.id;
+  }
+  for (const ch of chargers) {
+    const pad0 = ch.pads[0] || { x: ch.x, z: ch.z };
+    const dockNode = roadGraph.attachLegalDockNode(`chg_dock_${ch.id}`, pad0.x, pad0.z);
+    ch.nodeId = dockNode.id;
   }
 
   const subwayStationsToRender = [];
@@ -797,6 +858,7 @@ export function buildGangnamWorld(scene, mapData, roadGraph, pbr) {
     subwayStations: subwayStationsToRender,
     vehicles: trafficSystem.vehicles,
     crosswalkZones,
+    isExactCarAsphalt,
     heatmapSystem,
     update,
   };
@@ -1165,14 +1227,18 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
 
   const r = sig.armR || (sig.isHero ? 22.5 : 14.5);
 
-  const robotLaneMat = new THREE.MeshStandardMaterial({
+  // Dynamic Smart-City Ground LED Strip Materials (Axis A & Axis B switch live between Emerald Green & Signal Red!)
+  const robotLaneMatA = new THREE.MeshStandardMaterial({
     color: 0x22c55e,
-    roughness: 0.62,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.45,
+    roughness: 0.55,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -9,
     polygonOffsetUnits: -9,
   });
+  const robotLaneMatB = robotLaneMatA.clone();
 
   const cosR = Math.cos(-axisRad);
   const sinR = Math.sin(-axisRad);
@@ -1237,7 +1303,8 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
       if (spanLen < 3.5) continue;
       const spanMid = (s0 + s1) * 0.5;
 
-      const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.55, spanLen), robotLaneMat);
+      const stripMat = axis === 'X' ? robotLaneMatA : robotLaneMatB;
+      const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.55, spanLen), stripMat);
       greenStrip.rotation.x = -Math.PI / 2;
       greenStrip.position.set(innerOff, 0, spanMid);
       greenStrip.renderOrder = 9;
@@ -1375,6 +1442,13 @@ function buildSignalizedIntersection3D(sig, axisRad, pbr, whiteLineMat, isCarAsp
   function updateLights(state) {
     applyBucket(lampsA, state.axisA, state.pedA);
     applyBucket(lampsB, state.axisB, state.pedB);
+    // Sync Smart Ground LED Crosswalk Strips live with pedestrian signal (Green when GO, Red when STOP!)
+    const aGreen = state.pedA === 'GREEN';
+    robotLaneMatA.color.setHex(aGreen ? 0x22c55e : 0xff3b4e);
+    robotLaneMatA.emissive.setHex(aGreen ? 0x10b981 : 0xdc2626);
+    const bGreen = state.pedB === 'GREEN';
+    robotLaneMatB.color.setHex(bGreen ? 0x22c55e : 0xff3b4e);
+    robotLaneMatB.emissive.setHex(bGreen ? 0x10b981 : 0xdc2626);
   }
 
   return { signal: sig, group, updateLights };
@@ -1395,14 +1469,18 @@ function buildMidblockStraightCrosswalks3D(
   whiteLineMat,
   crosswalkZones
 ) {
-  const robotLaneMat = new THREE.MeshStandardMaterial({
+  // Dynamic Smart-City Ground LED Strip Materials (Axis A & Axis B switch live between Emerald Green & Signal Red!)
+  const robotLaneMatA = new THREE.MeshStandardMaterial({
     color: 0x22c55e,
-    roughness: 0.62,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.45,
+    roughness: 0.55,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -9,
     polygonOffsetUnits: -9,
   });
+  const robotLaneMatB = robotLaneMatA.clone();
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.45, metalness: 0.65 });
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.55 });
   const midblockVisuals = [];
@@ -1506,12 +1584,24 @@ function buildMidblockStraightCrosswalks3D(
         }
         spans.push([sStart, prev]);
 
+        // Dedicated live-switching Ground LED Strip material for this mid-block crosswalk
+        const localStripMat = new THREE.MeshStandardMaterial({
+          color: 0x22c55e,
+          emissive: 0x10b981,
+          emissiveIntensity: 0.45,
+          roughness: 0.55,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -9,
+          polygonOffsetUnits: -9,
+        });
+
         for (const [s0, s1] of spans) {
           const spanLen = s1 - s0 + 0.8;
           if (spanLen < 4.0) continue;
           const spanMid = (s0 + s1) * 0.5;
 
-          const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(spanLen, 1.5), robotLaneMat);
+          const greenStrip = new THREE.Mesh(new THREE.PlaneGeometry(spanLen, 1.5), localStripMat);
           greenStrip.rotation.x = -Math.PI / 2;
           greenStrip.position.set(-spanMid, 0, stripeLen * 0.5 + 0.95);
           greenStrip.renderOrder = 9;
@@ -1613,6 +1703,10 @@ function buildMidblockStraightCrosswalks3D(
             for (const m of vehGreens) m.color.setHex(vState === 'GREEN' ? 0x00f57a : 0x0d291a);
             for (const m of pedReds) m.color.setHex(pState === 'RED' ? 0xff2a2a : 0x261010);
             for (const m of pedGreens) m.color.setHex(pState === 'GREEN' ? 0x00f59b : 0x0d261b);
+            // Sync Ground LED Strip live with pedestrian signal!
+            const isGo = pState === 'GREEN';
+            localStripMat.color.setHex(isGo ? 0x22c55e : 0xff3b4e);
+            localStripMat.emissive.setHex(isGo ? 0x10b981 : 0xdc2626);
           },
         });
 
@@ -2091,7 +2185,7 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph, crosswalkZo
     emissiveIntensity: 0.7,
   });
 
-  const totalCars = 36;
+  const totalCars = 68;
   for (let i = 0; i < totalCars; i++) {
     const pts = fallbackRoutes[i % fallbackRoutes.length];
     const ct = carTypes[i % carTypes.length];
@@ -2118,21 +2212,39 @@ function createTrafficVehiclesSystem(worldGroup, mapData, roadGraph, crosswalkZo
       }
     }
 
-    carRoot.visible = false;
     vehGroup.add(carRoot);
 
-    // ALL vehicles spawn strictly on `segIdx = 0` (the 480m invisible off-map approach tail outside the map boundary!)
+    // Pre-populate vehicles evenly along the 49 border-to-border corridors (skipping crosswalk zones!)
+    // so buses & taxis are IMMEDIATELY visible around Gangnam Station, Teheran-ro & all boulevards from frame 1,
+    // while ALL subsequent respawns happen strictly on the +480m invisible off-map entry tails!
+    let initSeg = 0;
+    let initT = (i % 10) * 0.09;
+    if (pts.length > 5) {
+      const candSeg = 1 + Math.floor(((i * 0.6180339) % 1) * (pts.length - 3));
+      const tx = pts[candSeg][0];
+      const tz = pts[candSeg][1];
+      const onCrosswalk = crosswalkZones.some((cw) => Math.hypot(cw.cx - tx, cw.cz - tz) < 18);
+      if (!onCrosswalk) {
+        initSeg = candSeg;
+        initT = 0.2;
+      }
+    }
+    const sx = pts[initSeg][0];
+    const sz = pts[initSeg][1];
+    carRoot.position.set(sx, 0.3, sz);
+    carRoot.visible = Math.abs(sx) < 2350 && Math.abs(sz) < 1520;
+
     vehicles.push({
       mesh: carRoot,
       kind: ct.kind,
       radius: ct.kind === 'bus' ? 5.6 : 3.2,
-      x: pts[0][0],
-      z: pts[0][1],
+      x: sx,
+      z: sz,
       ux: 0,
       uz: 1,
       pts,
-      segIdx: 0,
-      t: (i % 16) * 0.06,
+      segIdx: initSeg,
+      t: initT,
       laneOffset: i % 2 === 0 ? 1.8 : 4.4,
       maxSpeed: ct.speed,
       curSpeed: ct.speed,
