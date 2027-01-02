@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>G-ARC | 강남 자율주행 배달로봇 실시간 관제 시뮬레이션</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="canvas-container"></div>
+
+    <!-- 3D Projected World Labels Layer (Concept ① Live Dopamine Speech Bubbles & Map Pins) -->
+    <div id="world-labels"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay">
+      <div class="loader-card">
+        <div class="loader-spinner"></div>
+        <h2>G-ARC 강남구 디지털 트윈 구축 중...</h2>
+        <p id="loading-status">1,325개 강남 실제 도로망 · PBR 노이즈/노멀/러프니스/AO · deliverybot2.glb 로딩</p>
+      </div>
+    </div>
+
+    <!-- TOP HUD: Concept ② PM KPI Analytics + Dispatch Switch + Speed + PBR Graphics Inspector -->
+    <header id="top-hud">
+      <div class="brand-block">
+        <div class="brand-dot"></div>
+        <div>
+          <div class="brand-title">G-ARC <span>강남 자율주행 로봇 관제탑</span></div>
+          <div class="brand-sub">신사~강남~코엑스~한티 1,325개 실도로 디지털 트윈</div>
+        </div>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">⏱️ 평균 배달 시간</span>
+          <strong id="kpi-avg-time">14분 12초</strong>
+          <span class="kpi-sub" id="kpi-pending-orders">대기 주문 0건</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">🤖 로봇 가동률</span>
+          <strong id="kpi-utilization">85.7%</strong>
+          <span class="kpi-sub" id="kpi-fleet-breakdown">운행 12 / 충전 0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">🎯 정시 도착률 (SLA)</span>
+          <strong id="kpi-sla" class="accent-green">95.2%</strong>
+          <span class="kpi-sub">목표 SLA 92.0%</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">💰 완료 · 건당 수익</span>
+          <strong id="kpi-revenue">18건 · ₩4,600</strong>
+          <span class="kpi-sub" id="kpi-bundle-count">묶음배차 0건</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">🚦 신호대기 · 회피 · 우회</span>
+          <strong id="kpi-edge-counts">0 · 0 · 0</strong>
+          <span class="kpi-sub">실시간 자율주행 대응</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <div class="dispatch-toggle" title="배차 알고리즘 실시간 비교">
+          <button id="btn-dispatch-single" class="active">⚡ 최근접 단건</button>
+          <button id="btn-dispatch-bundle">📦 다건 묶음배차</button>
+        </div>
+
+        <button id="btn-fleet-status" class="pill-btn accent">📊 로봇 현황</button>
+        <button id="btn-heatmap" class="pill-btn">🔥 병목 히트맵</button>
+        <button id="btn-pbr-panel" class="pill-btn accent">🎨 PBR 그래픽</button>
+        <button id="btn-top-phone" class="pill-btn active">📱 고객 앱</button>
+
+        <div class="speed-group">
+          <button data-speed="0" class="spd-btn">⏸</button>
+          <button data-speed="1" class="spd-btn active">1x</button>
+          <button data-speed="2" class="spd-btn">2x</button>
+          <button data-speed="5" class="spd-btn">5x</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile Top Floating Robot Status Button -->
+    <button id="btn-mobile-status" class="mobile-top-status-btn">
+      <span class="status-dot"></span>
+      <span id="mob-status-summary">📊 로봇 현황 · 20대</span>
+    </button>
+
+    <!-- Live Robot Fleet Status Dashboard Drawer (Desktop + Mobile) -->
+    <section id="fleet-status-drawer" class="glass-panel hidden">
+      <div class="panel-header">
+        <span>📊 실시간 로봇 플릿 현황 (deliverybot2 · 20대)</span>
+        <button id="btn-close-fleet-status" class="icon-close">✕</button>
+      </div>
+      <div class="fs-summary-grid">
+        <div class="fs-stat"><span>🚀 배달·픽업</span><strong id="fs-busy">0대</strong></div>
+        <div class="fs-stat"><span>🚦 대기·신호</span><strong id="fs-wait">0대</strong></div>
+        <div class="fs-stat"><span>⚡ 충전·복귀</span><strong id="fs-charge">0대</strong></div>
+        <div class="fs-stat"><span>🛰️ 순찰 대기</span><strong id="fs-idle">0대</strong></div>
+      </div>
+      <div class="fs-kpi-line">
+        <span id="fs-sla-line">🎯 SLA 95.0% · ⏱️ 평균 14분 · 🚦0 · ⚠️0</span>
+      </div>
+      <div id="fs-robot-table" class="fs-robot-table"></div>
+    </section>
+
+    <!-- PBR Graphics Upgrade Inspector Drawer -->
+    <section id="pbr-drawer" class="glass-panel hidden">
+      <div class="panel-header">
+        <span>🎨 PBR 그래픽 파이프라인 인스펙터</span>
+        <button id="btn-close-pbr" class="icon-close">✕</button>
+      </div>
+      <div class="pbr-row">
+        <label>Procedural Noise + PBR Maps</label>
+        <input type="checkbox" id="chk-pbr-enable" checked />
+      </div>
+      <div class="pbr-row">
+        <label>SSAO (실시간 앰비언트 오클루전)</label>
+        <input type="checkbox" id="chk-ssao-enable" checked />
+      </div>
+      <div class="pbr-row">
+        <label>SSAO 단독 디버그 뷰</label>
+        <input type="checkbox" id="chk-ssao-debug" />
+      </div>
+      <div class="pbr-slider">
+        <div class="slider-top"><span>Normal Map 입체감</span><strong id="val-normal">1.35</strong></div>
+        <input type="range" id="rng-normal" min="0" max="2.5" step="0.05" value="1.35" />
+      </div>
+      <div class="pbr-slider">
+        <div class="slider-top"><span>Texture AO 깊이감</span><strong id="val-ao">1.25</strong></div>
+        <input type="range" id="rng-ao" min="0" max="2.2" step="0.05" value="1.25" />
+      </div>
+      <div class="pbr-slider">
+        <div class="slider-top"><span>Roughness 노면 젖음 (Wet)</span><strong id="val-wet">0%</strong></div>
+        <input type="range" id="rng-wet" min="0" max="1" step="0.02" value="0" />
+      </div>
+      <div class="time-presets">
+        <button data-time="golden" class="time-btn active">🌅 골든아워</button>
+        <button data-time="day" class="time-btn">☀️ 주간</button>
+        <button data-time="night" class="time-btn">🌃 네온 야경</button>
+      </div>
+    </section>
+
+    <!-- LEFT PANEL: Camera Presets + Chaos Edge-Case Engineering + Robot Fleet Roster -->
+    <aside id="left-panel" class="glass-panel">
+      <div class="section-title">🎥 카메라 뷰 & 강남 스팟 이동</div>
+      <div class="cam-grid">
+        <button id="cam-gangnam-hero" class="cam-btn active">📍 강남역 사거리 (스트리트 뷰)</button>
+        <button id="cam-overview" class="cam-btn">🗺️ 강남구 전역 (첨부 지도 뷰)</button>
+        <button id="cam-follow" class="cam-btn">🤖 선택 로봇 3인칭 추적 캠</button>
+        <button id="cam-fpv" class="cam-btn fpv-highlight">👁️ 로봇 1인칭 주행 시점 (FPV)</button>
+      </div>
+      <div class="station-chips">
+        <button class="chip-btn" data-spot="yeoksam">역삼역</button>
+        <button class="chip-btn" data-spot="seolleung">선릉·선정릉</button>
+        <button class="chip-btn" data-spot="sinnonhyeon">신논현역</button>
+        <button class="chip-btn" data-spot="coex">봉은사·코엑스</button>
+        <button class="chip-btn" data-spot="hanti">한티·대치</button>
+        <button class="chip-btn" data-spot="sinsa">신사·논현</button>
+      </div>
+
+      <div class="section-title">🔥 현실 고증 엣지케이스 & 돌발 이벤트</div>
+      <div class="chaos-grid">
+        <button id="btn-chaos-order" class="chaos-btn primary">➕ 신규 배달 주문 즉시 생성</button>
+        <button id="btn-chaos-peak" class="chaos-btn">🍔 점심 12시 피크타임 (픽업 대기열)</button>
+        <button id="btn-chaos-rain" class="chaos-btn">🌧️ 갑작스러운 폭우 (젖은 노면·감속)</button>
+        <button id="btn-chaos-construction" class="chaos-btn">🚧 전방 도로 공사 (실시간 우회)</button>
+        <button id="btn-chaos-pedestrian" class="chaos-btn">🚶 돌발 보행자 길막 (LiDAR 회피)</button>
+        <button id="btn-chaos-battery" class="chaos-btn">🔋 배터리 방전 (충전스테이션 복귀)</button>
+      </div>
+
+      <div class="section-title">
+        <span>🛰️ 실시간 로봇 플릿 (deliverybot2)</span>
+        <small id="fleet-selected-tag">G-BOT 01</small>
+      </div>
+      <div id="fleet-list" class="fleet-list"></div>
+    </aside>
+
+    <!-- RIGHT PANEL: Concept ③ Dual-Screen Virtual Customer Smartphone UX -->
+    <aside id="right-phone-wrap">
+      <button id="btn-toggle-phone" class="phone-collapse-btn" title="고객 앱 화면 접기/펴기">📱 고객 앱 듀얼 뷰 ▾</button>
+      <div id="customer-phone" class="phone-frame">
+        <div class="phone-notch">
+          <span>12:24</span>
+          <div class="dynamic-island">● LIVE 자율주행 배달</div>
+          <span>5G 🔋</span>
+        </div>
+
+        <div class="phone-body">
+          <div class="app-badge-row">
+            <span class="app-pill" id="app-robot-name">G-BOT 01</span>
+            <span class="app-eta" id="app-eta-badge">곧 도착</span>
+          </div>
+          <h3 id="app-headline">강남 브루 카페에서 픽업 중이에요!</h3>
+          <p class="app-sub" id="app-destination">배달지: 강남역 11번출구 광장 앞</p>
+
+          <!-- 4-Step Delivery Progress Timeline -->
+          <div class="app-stepper">
+            <div class="step done" id="step-1"><div class="dot">1</div><span>주문접수</span></div>
+            <div class="step active" id="step-2"><div class="dot">2</div><span>매장픽업</span></div>
+            <div class="step" id="step-3"><div class="dot">3</div><span>자율주행</span></div>
+            <div class="step" id="step-4"><div class="dot">4</div><span>도착·수령</span></div>
+          </div>
+
+          <!-- Robot Live Telemetry Card -->
+          <div class="app-telemetry-card">
+            <div class="tele-item">
+              <span>현재 주행속도</span>
+              <strong id="app-speed">0.0 km/h</strong>
+            </div>
+            <div class="tele-item">
+              <span>로봇 배터리</span>
+              <strong id="app-battery">92%</strong>
+            </div>
+            <div class="tele-item">
+              <span>적재함 상태</span>
+              <strong id="app-lid-state">🔒 잠김 (보온)</strong>
+            </div>
+          </div>
+
+          <!-- Order Summary Card -->
+          <div class="app-order-card">
+            <div class="order-store" id="app-store-title">☕ 강남 브루 카페</div>
+            <div class="order-items" id="app-menu-items">시그니처 아인슈페너 2잔 · 바닐라빈 까눌레</div>
+            <div class="order-bundle-tag hidden" id="app-bundle-tag">📦 다건 묶음배차 (2건 동시 최적 경로)</div>
+          </div>
+
+          <!-- Live Push Notification Feed -->
+          <div class="app-push-title">🔔 실시간 자율주행 푸시 알림</div>
+          <div id="app-push-feed" class="app-push-feed"></div>
+
+          <!-- Interactive Open Cargo Lid Button -->
+          <button id="btn-app-open-lid" class="app-open-btn">
+            🔓 로봇 적재함 문 열기 (3D 도어 제어)
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 1st-Person Robot FPV Autopilot Visor Overlay -->
+    <div id="fpv-hud" class="fpv-hud hidden">
+      <div class="fpv-badge">
+        <span class="fpv-rec">● LIVE FPV</span>
+        <strong id="fpv-robot-id">G-BOT 01</strong>
+        <span id="fpv-telemetry">0.0 km/h · 자율주행 중</span>
+        <button id="btn-exit-fpv" class="fpv-exit">✕ 1인칭 종료</button>
+      </div>
+      <div class="fpv-reticle"></div>
+    </div>
+
+    <!-- Mobile / Narrow Screen Floating Bottom Navigation Bar -->
+    <nav id="mobile-dock" class="mobile-dock">
+      <button id="mob-btn-controls" class="mob-btn">🎛️ 관제·이벤트</button>
+      <button id="mob-btn-phone" class="mob-btn active">📱 고객 앱</button>
+      <button id="mob-btn-fpv" class="mob-btn">👁️ 1인칭</button>
+      <button id="mob-btn-pbr" class="mob-btn">🎨 PBR</button>
+    </nav>
+
+    <!-- Bottom Toast Banner for Chaos / Algorithm Events -->
+    <div id="event-toast" class="event-toast hidden"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
